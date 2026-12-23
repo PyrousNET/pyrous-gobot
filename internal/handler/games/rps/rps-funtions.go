@@ -3,10 +3,9 @@ package rps
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
 	"reflect"
@@ -26,9 +25,8 @@ type RpsBotGame struct {
 	body            string
 	sender          string
 	target          string
-	mm              *mmclient.MMClient
 	settings        *settings.Settings
-	ReplyChannel    *model.Channel
+	ReplyChannel    *platform.Channel
 	ResponseChannel chan comms.Response
 	Cache           cache.Cache
 }

@@ -1,10 +1,9 @@
 package commands
 
 import (
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/pubsub"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
 	"sync"
@@ -24,9 +23,8 @@ func TestBotCommand_React(t *testing.T) {
 		body            string
 		sender          string
 		target          string
-		mm              *mmclient.MMClient
 		settings        *settings.Settings
-		ReplyChannel    *model.Channel
+		ReplyChannel    *platform.Channel
 		ResponseChannel chan comms.Response
 		method          Method
 		cache           cache.Cache
@@ -49,9 +47,8 @@ func TestBotCommand_React(t *testing.T) {
 				body:            "test",
 				sender:          "@test",
 				target:          "",
-				mm:              nil,
 				settings:        nil,
-				ReplyChannel:    &model.Channel{Id: "test"},
+				ReplyChannel:    &platform.Channel{ID: "test"},
 				ResponseChannel: make(chan comms.Response, 1),
 				method:          Method{},
 				cache:           &cache.MockCache{},
@@ -62,9 +59,8 @@ func TestBotCommand_React(t *testing.T) {
 					body:            "test",
 					sender:          "@test",
 					target:          "",
-					mm:              nil,
 					settings:        sttngs,
-					ReplyChannel:    &model.Channel{Id: "test"},
+					ReplyChannel:    &platform.Channel{ID: "test"},
 					ResponseChannel: make(chan comms.Response, 1),
 					method:          Method{},
 					cache:           &cache.MockCache{},
@@ -80,9 +76,8 @@ func TestBotCommand_React(t *testing.T) {
 				body:            "TeSt   ",
 				sender:          "@test",
 				target:          "",
-				mm:              nil,
 				settings:        nil,
-				ReplyChannel:    &model.Channel{Id: "test"},
+				ReplyChannel:    &platform.Channel{ID: "test"},
 				ResponseChannel: make(chan comms.Response, 1),
 				method:          Method{},
 				cache:           &cache.MockCache{},
@@ -93,9 +88,8 @@ func TestBotCommand_React(t *testing.T) {
 					body:            "TeSt   ",
 					sender:          "@test",
 					target:          "",
-					mm:              nil,
 					settings:        sttngs,
-					ReplyChannel:    &model.Channel{Id: "test"},
+					ReplyChannel:    &platform.Channel{ID: "test"},
 					ResponseChannel: make(chan comms.Response, 1),
 					method:          Method{},
 					cache:           &cache.MockCache{},
@@ -112,7 +106,6 @@ func TestBotCommand_React(t *testing.T) {
 				body:            tt.fields.body,
 				sender:          tt.fields.sender,
 				target:          tt.fields.target,
-				mm:              tt.fields.mm,
 				settings:        tt.fields.settings,
 				ReplyChannel:    tt.fields.ReplyChannel,
 				ResponseChannel: tt.fields.ResponseChannel,

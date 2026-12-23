@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
 )
 
@@ -16,7 +16,7 @@ func TestFarkleEndToEndFinalRound(t *testing.T) {
 	addTestUser(t, c, "alice")
 	addTestUser(t, c, "bob")
 
-	channel := &model.Channel{Id: "chan1", Name: "chan1"}
+	channel := &platform.Channel{ID: "chan1", Name: "chan1"}
 	responses := make(chan comms.Response, 20)
 	play := func(sender, body string) {
 		t.Helper()
@@ -38,7 +38,7 @@ func TestFarkleEndToEndFinalRound(t *testing.T) {
 	play("alice", "start")
 
 	// Lower the goal to finish quickly.
-	game, ok, err := loadFarkle(channel.Id, c)
+	game, ok, err := loadFarkle(channel.ID, c)
 	if err != nil || !ok {
 		t.Fatalf("expected game in cache: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestFarkleEndToEndFinalRound(t *testing.T) {
 	}
 
 	// Game state should be cleared.
-	_, ok, _ = c.Get(farklePrefix + channel.Id)
+	_, ok, _ = c.Get(farklePrefix + channel.ID)
 	if ok {
 		t.Fatalf("expected farkle game to be cleared after completion")
 	}
@@ -82,7 +82,7 @@ func TestFarkleTracksPointsWhenUserIdMissing(t *testing.T) {
 	addTestUserNoID(t, c, "alice")
 	addTestUserNoID(t, c, "bob")
 
-	channel := &model.Channel{Id: "chan2", Name: "chan2"}
+	channel := &platform.Channel{ID: "chan2", Name: "chan2"}
 	responses := make(chan comms.Response, 10)
 
 	originalRoll := rollDiceFn
@@ -112,7 +112,7 @@ func TestFarkleTracksPointsWhenUserIdMissing(t *testing.T) {
 	play("alice", "keep 2 dice")
 	play("alice", "bank")
 
-	game, ok, err := loadFarkle(channel.Id, c)
+	game, ok, err := loadFarkle(channel.ID, c)
 	if err != nil || !ok {
 		t.Fatalf("expected farkle game loaded: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestFinalRoundSummaryUsesPlayerKey(t *testing.T) {
 	addTestUserNoID(t, c, "alice")
 	addTestUserNoID(t, c, "bob")
 
-	channel := &model.Channel{Id: "chan3", Name: "chan3"}
+	channel := &platform.Channel{ID: "chan3", Name: "chan3"}
 	responses := make(chan comms.Response, 20)
 
 	originalRoll := rollDiceFn
@@ -157,7 +157,7 @@ func TestFinalRoundSummaryUsesPlayerKey(t *testing.T) {
 	play("alice", "start")
 
 	// Lower goal for test brevity.
-	game, ok, err := loadFarkle(channel.Id, c)
+	game, ok, err := loadFarkle(channel.ID, c)
 	if err != nil || !ok {
 		t.Fatalf("expected game: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestBotAutoTurnPlaysAndReturnsToHuman(t *testing.T) {
 	c := cache.GetLocalCache()
 	addTestUser(t, c, "alice")
 
-	channel := &model.Channel{Id: "chan4", Name: "chan4"}
+	channel := &platform.Channel{ID: "chan4", Name: "chan4"}
 	responses := make(chan comms.Response, 20)
 
 	originalRoll := rollDiceFn
@@ -215,7 +215,7 @@ func TestBotAutoTurnPlaysAndReturnsToHuman(t *testing.T) {
 	play("start")    // start game
 	play("bank")     // human banks zero, bot should auto-play
 
-	game, ok, err := loadFarkle(channel.Id, c)
+	game, ok, err := loadFarkle(channel.ID, c)
 	if err != nil || !ok {
 		t.Fatalf("expected farkle game loaded: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestFarkleScoreCommandShowsTable(t *testing.T) {
 	addTestUser(t, c, "alice")
 	addTestUser(t, c, "bob")
 
-	channel := &model.Channel{Id: "chan-score", Name: "chan-score"}
+	channel := &platform.Channel{ID: "chan-score", Name: "chan-score"}
 	responses := make(chan comms.Response, 10)
 	play := func(sender, body string) {
 		t.Helper()
@@ -255,7 +255,7 @@ func TestFarkleScoreCommandShowsTable(t *testing.T) {
 	play("alice", "start")
 
 	// Give alice a score so ordering is obvious.
-	game, ok, err := loadFarkle(channel.Id, c)
+	game, ok, err := loadFarkle(channel.ID, c)
 	if err != nil || !ok {
 		t.Fatalf("expected farkle game loaded: %v", err)
 	}

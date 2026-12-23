@@ -5,9 +5,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
 )
 
@@ -26,7 +26,7 @@ func TestBotCommand_Help_LookupIsCaseInsensitive(t *testing.T) {
 		body:            "ReAcT",
 		sender:          "@test",
 		settings:        sttngs,
-		ReplyChannel:    &model.Channel{Id: "test"},
+		ReplyChannel:    &platform.Channel{ID: "test"},
 		ResponseChannel: respCh,
 		cache:           &cache.MockCache{},
 	}

@@ -14,7 +14,7 @@ import (
 func (bc BotCommand) Quote(event BotCommand) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "post",
 	}
@@ -35,7 +35,7 @@ func (bc BotCommand) Quote(event BotCommand) error {
 		}
 	}
 	response.Message = fmt.Sprintf(`%s`, quotes[index])
-	response.Message = strings.Replace(response.Message, "{nick}", event.mm.BotUser.Username, -1)
+	response.Message = strings.Replace(response.Message, "{nick}", event.adapter.BotUser().Username, -1)
 	response.Message = strings.Replace(response.Message, "{0}", event.sender, -1)
 
 	event.ResponseChannel <- response

@@ -1,6 +1,7 @@
 package games
 
 import (
+	"context"
 	"fmt"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	"log"
@@ -8,16 +9,14 @@ import (
 	"strings"
 
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
-
-	"github.com/mattermost/mattermost/server/public/model"
 )
 
 type (
 	Games struct {
 		availableMethods []Method
-		Mm               *mmclient.MMClient
+		Adapter          platform.Adapter
 		Settings         *settings.Settings
 		Cache            cache.Cache
 		GameTigger       string // TODO: This should come from settings
@@ -32,9 +31,9 @@ type (
 		body            string
 		sender          string
 		target          string
-		mm              *mmclient.MMClient
+		adapter         platform.Adapter
 		settings        *settings.Settings
-		ReplyChannel    *model.Channel
+		ReplyChannel    *platform.Channel
 		method          Method
 		ResponseChannel chan comms.Response
 		Cache           cache.Cache
@@ -47,10 +46,10 @@ type (
 	}
 )
 
-func NewGames(settings *settings.Settings, mm *mmclient.MMClient, cache cache.Cache) *Games {
+func NewGames(settings *settings.Settings, adapter platform.Adapter, cache cache.Cache) *Games {
 	games := Games{
 		Settings:   settings,
-		Mm:         mm,
+		Adapter:    adapter,
 		Cache:      cache,
 		GameTigger: settings.GetGameTrigger(),
 	}
@@ -80,7 +79,7 @@ func (g *Games) NewBotGame(post string, sender string) (BotGame, error) {
 		return BotGame{}, err
 	}
 
-	replyChannel := &model.Channel{}
+	replyChannel := &platform.Channel{}
 	var rcn string
 	if len(ps) > 0 {
 		if ps[0] == "in" {
@@ -89,12 +88,12 @@ func (g *Games) NewBotGame(post string, sender string) (BotGame, error) {
 				ps = append(ps[:0], ps[2:]...)
 
 				if rcn != "" {
-					c, _ := g.Mm.GetChannel(rcn)
-					if c != nil {
-						replyChannel = c
+					channel, resolveErr := g.Adapter.ResolveChannel(context.Background(), rcn)
+					if resolveErr == nil {
+						replyChannel = &channel
 					} else {
-						log.Default().Println(err)
-						return BotGame{}, fmt.Errorf(`The channel "%s" could not be found.`, rcn)
+						log.Default().Println(resolveErr)
+						return BotGame{}, fmt.Errorf(`The channel "%s" could not be found: %w`, rcn, resolveErr)
 					}
 
 				}
@@ -105,7 +104,7 @@ func (g *Games) NewBotGame(post string, sender string) (BotGame, error) {
 	body := strings.Join(ps[:], " ")
 
 	return BotGame{
-		mm:           g.Mm,
+		adapter:      g.Adapter,
 		settings:     g.Settings,
 		body:         body,
 		method:       method,

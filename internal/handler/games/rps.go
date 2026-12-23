@@ -1,6 +1,7 @@
 package games
 
 import (
+	"context"
 	"fmt"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	"github.com/pyrousnet/pyrous-gobot/internal/handler/games/rps"
@@ -13,13 +14,14 @@ import (
 func (bg BotGame) Rps(event BotGame) error {
 	response := comms.Response{
 		Type:           "command",
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 	}
 	var choice, channel string
 	fmt.Sscanf(event.body, "%s %s", &channel, &choice)
-	foundChannel, cErr := event.mm.GetChannelByName(channel)
-	if cErr == nil && foundChannel != nil {
-		response.ReplyChannelId = foundChannel.Id
+	found, cErr := event.adapter.ResolveChannel(context.Background(), channel)
+	foundChannel := &found
+	if cErr == nil && found.ID != "" {
+		response.ReplyChannelId = found.ID
 	} else {
 		foundChannel = event.ReplyChannel
 	}
@@ -28,17 +30,17 @@ func (bg BotGame) Rps(event BotGame) error {
 	if err != nil {
 		return err
 	}
-	player, perr := rps.GetPlayer(playerUser, foundChannel.Id, event.Cache)
+	player, perr := rps.GetPlayer(playerUser, foundChannel.ID, event.Cache)
 	rpsEvent := rps.RpsBotGame{
 		ReplyChannel:    event.ReplyChannel,
 		ResponseChannel: event.ResponseChannel,
 		Cache:           event.Cache,
 	}
-	opponent, oErr := rps.FindApponent(rpsEvent, player, foundChannel.Id)
+	opponent, oErr := rps.FindApponent(rpsEvent, player, foundChannel.ID)
 	if perr != nil || !rps.Playing(player) {
 		if oErr == nil && rps.Playing(opponent) {
 			channelId, ok, _ := event.Cache.Get(opponent.RpsPlaying)
-			if ok && event.ReplyChannel != nil && channelId == foundChannel.Id {
+			if ok && event.ReplyChannel != nil && channelId == foundChannel.ID {
 				player.RpsPlaying = opponent.RpsPlaying
 				response.Type = "dm"
 				response.UserId = playerUser.Id
@@ -50,7 +52,7 @@ func (bg BotGame) Rps(event BotGame) error {
 				Type:   "dm",
 				UserId: playerUser.Id,
 			}
-			event.Cache.Put(id.String(), event.ReplyChannel.Id)
+			event.Cache.Put(id.String(), event.ReplyChannel.ID)
 			rps.SetGameTTL(event.Cache, id.String())
 			response.Message = fmt.Sprintf("/echo %s is looking for an opponent in RPS.", event.sender)
 			dmResponse.Message = fmt.Sprintf("Would you like to throw Rock, Paper or Scissors (Usage: $rps %s rock)", event.ReplyChannel.Name)
@@ -91,16 +93,16 @@ func (bg BotGame) Rps(event BotGame) error {
 			}
 
 			rps.DeleteGame(player.RpsPlaying, event.Cache)
-			rps.DeleteRps(player, foundChannel.Id, event.Cache)
-			rps.DeleteRps(opponent, foundChannel.Id, event.Cache)
+			rps.DeleteRps(player, foundChannel.ID, event.Cache)
+			rps.DeleteRps(opponent, foundChannel.ID, event.Cache)
 			event.ResponseChannel <- response
 			return err
 		}
 
-		rps.UpdateRps(opponent, foundChannel.Id, event.Cache)
+		rps.UpdateRps(opponent, foundChannel.ID, event.Cache)
 	}
 
-	rps.UpdateRps(player, foundChannel.Id, event.Cache)
+	rps.UpdateRps(player, foundChannel.ID, event.Cache)
 
 	event.ResponseChannel <- response
 

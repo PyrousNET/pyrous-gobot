@@ -23,7 +23,7 @@ func (h BotCommandHelp) Roll(request BotCommand) (response HelpResponse) {
 func (bc BotCommand) Roll(event BotCommand) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "post",
 	}

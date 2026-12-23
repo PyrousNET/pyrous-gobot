@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
 )
 
@@ -26,7 +26,7 @@ func TestTop25SendsProgressBeforeFetching(t *testing.T) {
 	event := BotCommand{
 		sender:          "@test",
 		cache:           c,
-		ReplyChannel:    &model.Channel{Id: "channel-id"},
+		ReplyChannel:    &platform.Channel{ID: "channel-id"},
 		ResponseChannel: responseCh,
 	}
 

@@ -7,10 +7,10 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	ttt "github.com/pyrousnet/pyrous-gobot/internal/handler/games/tictactoe"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
 	boardgame "github.com/quibbble/go-boardgame"
 )
@@ -22,7 +22,7 @@ type GameData struct {
 
 type TicTacToeGame struct {
 	Data    GameData
-	Channel *model.Channel
+	Channel *platform.Channel
 	Cache   cache.Cache
 	Player  string
 }
@@ -46,7 +46,7 @@ Notes:
 func (bg BotGame) Ttt(event BotGame) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.Cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 	}
 
@@ -197,7 +197,7 @@ func NewTicTacToeGame(event BotGame) (*TicTacToeGame, error) {
 
 func (tttg *TicTacToeGame) GetGameData() (GameData, bool, error) {
 	var gd GameData
-	key := fmt.Sprintf("tttg_%s", tttg.Channel.Id)
+	key := fmt.Sprintf("tttg_%s", tttg.Channel.ID)
 
 	r, ok, err := tttg.Cache.Get(key)
 	if ok {
@@ -213,7 +213,7 @@ func (tttg *TicTacToeGame) GetGameData() (GameData, bool, error) {
 }
 
 func (tttg *TicTacToeGame) CacheGameData() error {
-	key := fmt.Sprintf("tttg_%s", tttg.Channel.Id)
+	key := fmt.Sprintf("tttg_%s", tttg.Channel.ID)
 	dj, err := json.Marshal(tttg.Data)
 	if err != nil {
 		return fmt.Errorf("could not save game data: %v", err)
@@ -224,7 +224,7 @@ func (tttg *TicTacToeGame) CacheGameData() error {
 }
 
 func (tttg *TicTacToeGame) DeleteGameData() {
-	key := fmt.Sprintf("tttg_%s", tttg.Channel.Id)
+	key := fmt.Sprintf("tttg_%s", tttg.Channel.ID)
 	tttg.Cache.Clean(key)
 }
 

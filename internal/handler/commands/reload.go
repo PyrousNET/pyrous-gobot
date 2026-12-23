@@ -16,7 +16,7 @@ func (h BotCommandHelp) Reload(request BotCommand) (response HelpResponse) {
 func (bc BotCommand) Reload(event BotCommand) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "shutdown",
 		Quit:           event.Quit,

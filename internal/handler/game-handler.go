@@ -3,36 +3,31 @@ package handler
 import (
 	"context"
 	"log"
-	"strings"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/handler/games"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 )
 
-func (h *Handler) HandleGame(quit chan bool, event *model.WebSocketEvent) error {
-	gms := games.NewGames(h.Settings, h.Mm, h.Cache)
-	channelId := event.GetBroadcast().ChannelId
-	post := h.Mm.PostFromJson(strings.NewReader(event.GetData()["post"].(string)))
-	sender := event.GetData()["sender_name"].(string)
-	var e error
-	if channelId == "" {
-		channelId = post.ChannelId
+func (h *Handler) HandleGame(ctx context.Context, message platform.Message) error {
+	gms := games.NewGames(h.Settings, h.Adapter, h.Cache)
+	sender := message.User.Username
+	if sender == "" {
+		sender = message.User.ID
 	}
-
-	bg, err := gms.NewBotGame(post.Message, sender)
-	bg.ResponseChannel = h.ResponseChannel // They are shared now!
+	bg, err := gms.NewBotGame(message.Text, sender)
 	if err != nil {
-		return h.SendErrorResponse(post, err.Error())
+		return h.SendErrorResponse(ctx, message, err.Error())
 	}
-	bg.ReplyChannel, _, e = h.Mm.Client.GetChannel(context.Background(), channelId, "")
-	if e != nil {
-		return h.SendErrorResponse(post, e.Error())
+	bg.ResponseChannel = h.ResponseChannel
+	channel, err := h.Adapter.ResolveChannel(ctx, message.Channel.ID)
+	if err != nil {
+		return h.SendErrorResponse(ctx, message, err.Error())
 	}
-
+	bg.ReplyChannel = &channel
 	err = gms.CallGame(bg)
 	if err != nil {
 		log.Printf("error executing game: %v", err)
-		return h.SendErrorResponse(post, err.Error())
+		return h.SendErrorResponse(ctx, message, err.Error())
 	}
-	return err
+	return nil
 }

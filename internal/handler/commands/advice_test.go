@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
 )
 
@@ -76,7 +76,7 @@ func TestAdviceReturnsQuestionHelpInDMWhenEmpty(t *testing.T) {
 	event := BotCommand{
 		body:            "  ",
 		sender:          "@test-user",
-		ReplyChannel:    &model.Channel{Id: "channel"},
+		ReplyChannel:    &platform.Channel{ID: "channel"},
 		ResponseChannel: responses,
 		cache:           &cache.MockCache{},
 	}
@@ -95,7 +95,7 @@ func TestAdviceWithoutAPIKeyPostsConfigurationHint(t *testing.T) {
 	event := BotCommand{
 		body:            "Explain binary numbering",
 		sender:          "@test-user",
-		ReplyChannel:    &model.Channel{Id: "channel"},
+		ReplyChannel:    &platform.Channel{ID: "channel"},
 		ResponseChannel: responses,
 		cache:           &cache.MockCache{},
 	}

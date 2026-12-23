@@ -18,7 +18,7 @@ func (h BotCommandHelp) S(request BotCommand) (response HelpResponse) {
 
 func (bc BotCommand) S(event BotCommand) error {
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 	}
 	var toReplace, withText string
 

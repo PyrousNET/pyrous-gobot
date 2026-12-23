@@ -36,7 +36,7 @@ func (bc BotCommand) Joke(event BotCommand) error {
 		return err
 	}
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		Message:        "",
 		Type:           "command",
 		UserId:         u.Id,

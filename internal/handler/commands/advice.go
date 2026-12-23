@@ -26,7 +26,7 @@ func (h BotCommandHelp) Advice(request BotCommand) (response HelpResponse) {
 func (bc BotCommand) Advice(event BotCommand) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "post",
 	}

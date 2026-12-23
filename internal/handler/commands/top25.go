@@ -84,7 +84,7 @@ func (bc BotCommand) top25WithFetcher(event BotCommand, fetcher func(*http.Clien
 	}
 
 	event.ResponseChannel <- comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "post",
 		Message:        "I'm pulling the latest AP Top 25 now—please wait a moment.",
@@ -96,7 +96,7 @@ func (bc BotCommand) top25WithFetcher(event BotCommand, fetcher func(*http.Clien
 	}
 
 	event.ResponseChannel <- comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "post",
 		Message:        formatAPTop25(teams, week),

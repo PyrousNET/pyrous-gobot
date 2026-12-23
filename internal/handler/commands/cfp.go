@@ -77,12 +77,12 @@ func (bc BotCommand) cfpWithFetcher(event BotCommand, fetcher func(*http.Client,
 		return fmt.Errorf("could not find user %s", event.sender)
 	}
 
-	event.ResponseChannel <- comms.Response{ReplyChannelId: event.ReplyChannel.Id, UserId: u.Id, Type: "post", Message: "I'm pulling the latest CFP rankings now—please wait a moment."}
+	event.ResponseChannel <- comms.Response{ReplyChannelId: event.ReplyChannel.ID, UserId: u.Id, Type: "post", Message: "I'm pulling the latest CFP rankings now—please wait a moment."}
 	ranks, week, err := fetcher(http.DefaultClient, event.cache)
 	if err != nil {
 		return fmt.Errorf("unable to fetch CFP rankings: %w", err)
 	}
-	event.ResponseChannel <- comms.Response{ReplyChannelId: event.ReplyChannel.Id, UserId: u.Id, Type: "post", Message: formatCFPRankings(ranks, week)}
+	event.ResponseChannel <- comms.Response{ReplyChannelId: event.ReplyChannel.ID, UserId: u.Id, Type: "post", Message: formatCFPRankings(ranks, week)}
 	return nil
 }
 

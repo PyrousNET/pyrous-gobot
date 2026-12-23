@@ -11,13 +11,13 @@ import (
 func (bc BotCommand) Message(event BotCommand) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "command",
 	}
 
-	channelObj, _ := event.mm.GetChannel(event.mm.DebuggingChannel.Name)
-	response.ReplyChannelId = channelObj.Id
+	channel := event.adapter.DebugChannel()
+	response.ReplyChannelId = channel.ID
 
 	response.Message = fmt.Sprintf(`/msg %s %s`, u.Name, strings.TrimLeft(event.body, u.Name))
 
