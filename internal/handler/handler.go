@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -22,17 +23,35 @@ type Handler struct {
 	Settings        *settings.Settings
 	Adapter         platform.Adapter
 	ResponseChannel chan comms.Response
-	Quit            chan bool
+	Shutdown        context.CancelFunc
+	Done            <-chan struct{}
 }
 
-func NewHandler(adapter platform.Adapter, botCache cache.Cache, botPubSub pubsub.Pubsub) (*Handler, error) {
+func NewHandler(ctx context.Context, adapter platform.Adapter, botCache cache.Cache, botPubSub pubsub.Pubsub) (*Handler, error) {
 	commandSettings, err := settings.NewSettings(adapter.SettingsURL())
+	if err != nil {
+		return nil, fmt.Errorf("load command settings: %w", err)
+	}
 	users.SetupUsers(adapter, botCache)
 
 	rb, ok, err := botCache.Get("sys_restarted_by_user")
+	if err != nil {
+		return nil, fmt.Errorf("read restart marker: %w", err)
+	}
 	if ok {
+		var encoded []byte
+		switch value := rb.(type) {
+		case []byte:
+			encoded = value
+		case string:
+			encoded = []byte(value)
+		default:
+			return nil, errors.New("restart marker has an unexpected cache type")
+		}
 		var rm map[string]string
-		json.Unmarshal([]byte(rb.(string)), &rm)
+		if err := json.Unmarshal(encoded, &rm); err != nil {
+			return nil, fmt.Errorf("decode restart marker: %w", err)
+		}
 
 		if err := adapter.Send(context.Background(), platform.Response{ReplyChannelId: rm["channel"], Message: "I'm back, baby!", Type: "post"}); err != nil {
 			log.Print(err)
@@ -57,7 +76,7 @@ func NewHandler(adapter platform.Adapter, botCache cache.Cache, botPubSub pubsub
 		ResponseChannel: mRH.ResponseCh,
 	}
 
-	mRH.StartMessageHandler()
+	h.Done = mRH.StartMessageHandler(ctx)
 
 	return h, err
 }

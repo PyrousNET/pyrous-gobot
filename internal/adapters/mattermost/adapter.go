@@ -93,7 +93,15 @@ func (a *Adapter) Send(ctx context.Context, response platform.Response) error {
 		if parts[0] != "/echo" && !strings.HasPrefix(parts[0], "/") {
 			command = "/echo " + command
 		}
-		return a.client.SendCmdToChannel(command, response.ReplyChannelId, &model.Post{})
+		if response.UserId != "" {
+			direct, _, err := a.client.Client.CreateDirectChannel(ctx, a.client.BotUser.Id, response.UserId)
+			if err == nil && direct != nil && direct.Id == response.ReplyChannelId {
+				_, _, err = a.client.Client.ExecuteCommandWithTeam(ctx, direct.Id, a.client.BotTeam.Id, command)
+				return err
+			}
+		}
+		_, _, err := a.client.Client.ExecuteCommand(ctx, response.ReplyChannelId, command)
+		return err
 	case "dm":
 		channel, _, err := a.client.Client.CreateDirectChannel(ctx, a.client.BotUser.Id, response.UserId)
 		if err != nil {
@@ -188,13 +196,16 @@ func (a *Adapter) runSession(ctx context.Context, ws *model.WebSocketClient, han
 	for {
 		select {
 		case <-ctx.Done():
+			cancel()
 			pool.wait()
 			return ctx.Err()
 		case <-ws.PingTimeoutChannel:
+			cancel()
 			pool.wait()
 			return errors.New("Mattermost websocket heartbeat timeout")
 		case event, ok := <-ws.EventChannel:
 			if !ok {
+				cancel()
 				pool.wait()
 				if ws.ListenError != nil {
 					return fmt.Errorf("Mattermost websocket listener: %w", ws.ListenError)
@@ -217,7 +228,7 @@ func (a *Adapter) runSession(ctx context.Context, ws *model.WebSocketClient, han
 			if !ok {
 				continue
 			}
-			pool.submit(func() {
+			pool.submit(sessionCtx, func() {
 				if err := handler(sessionCtx, message); err != nil {
 					log.Printf("Mattermost message handler: %v", err)
 				}
@@ -264,13 +275,18 @@ func newEventWorkerPool(max int) *eventWorkerPool {
 	return &eventWorkerPool{semaphore: make(chan struct{}, max)}
 }
 
-func (p *eventWorkerPool) submit(task func()) {
+func (p *eventWorkerPool) submit(ctx context.Context, task func()) bool {
+	select {
+	case p.semaphore <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
 	p.wg.Add(1)
-	p.semaphore <- struct{}{}
 	go func() {
 		defer func() { <-p.semaphore; p.wg.Done() }()
 		task()
 	}()
+	return true
 }
 
 func (p *eventWorkerPool) wait() { p.wg.Wait() }

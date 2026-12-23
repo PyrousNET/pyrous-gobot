@@ -23,11 +23,12 @@ func TestAdapterRegistryRoutesCommandAndReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	botHandler, err := handler.NewHandler(adapter, platform.NewScopedCache(cache.GetLocalCache(), adapter.ID()), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	botHandler, err := handler.NewHandler(ctx, adapter, platform.NewScopedCache(cache.GetLocalCache(), adapter.ID()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	runDone := make(chan error, 1)
 	go func() {
 		runDone <- registry.Run(ctx, map[string]platform.Handler{adapter.ID(): botHandler.HandleMessage})

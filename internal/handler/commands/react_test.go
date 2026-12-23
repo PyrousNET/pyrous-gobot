@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	"github.com/pyrousnet/pyrous-gobot/internal/platform"
@@ -29,7 +30,7 @@ func TestBotCommand_React(t *testing.T) {
 		method          Method
 		cache           cache.Cache
 		pubsub          pubsub.Pubsub
-		Quit            chan bool
+		Shutdown        context.CancelFunc
 	}
 	type args struct {
 		event BotCommand
@@ -52,7 +53,7 @@ func TestBotCommand_React(t *testing.T) {
 				ResponseChannel: make(chan comms.Response, 1),
 				method:          Method{},
 				cache:           &cache.MockCache{},
-				Quit:            make(chan bool),
+				Shutdown:        func() {},
 			},
 			args: args{
 				event: BotCommand{
@@ -64,7 +65,7 @@ func TestBotCommand_React(t *testing.T) {
 					ResponseChannel: make(chan comms.Response, 1),
 					method:          Method{},
 					cache:           &cache.MockCache{},
-					Quit:            make(chan bool),
+					Shutdown:        func() {},
 				},
 			},
 			wantErr: false,
@@ -81,7 +82,7 @@ func TestBotCommand_React(t *testing.T) {
 				ResponseChannel: make(chan comms.Response, 1),
 				method:          Method{},
 				cache:           &cache.MockCache{},
-				Quit:            make(chan bool),
+				Shutdown:        func() {},
 			},
 			args: args{
 				event: BotCommand{
@@ -93,7 +94,7 @@ func TestBotCommand_React(t *testing.T) {
 					ResponseChannel: make(chan comms.Response, 1),
 					method:          Method{},
 					cache:           &cache.MockCache{},
-					Quit:            make(chan bool),
+					Shutdown:        func() {},
 				},
 			},
 			wantErr: false,
@@ -112,7 +113,7 @@ func TestBotCommand_React(t *testing.T) {
 				method:          tt.fields.method,
 				cache:           tt.fields.cache,
 				pubsub:          tt.fields.pubsub,
-				Quit:            tt.fields.Quit,
+				Shutdown:        tt.fields.Shutdown,
 			}
 			var r comms.Response
 			if err := bc.React(tt.args.event); (err != nil) != tt.wantErr {

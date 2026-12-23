@@ -43,7 +43,7 @@ type (
 		method          Method
 		cache           cache.Cache
 		pubsub          pubsub.Pubsub
-		Quit            chan bool
+		Shutdown        context.CancelFunc
 	}
 
 	Response struct {

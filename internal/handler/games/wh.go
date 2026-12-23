@@ -164,7 +164,6 @@ func (bg BotGame) Wh(event *BotGame) error {
 		ReplyChannelId: event.ReplyChannel.ID,
 		Type:           "command",
 		UserId:         player.Id,
-		Quit:           nil,
 	}
 
 	if event.body == "" {
@@ -189,7 +188,6 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 		ReplyChannelId: event.ReplyChannel.ID,
 		Type:           "command",
 		UserId:         player.Id,
-		Quit:           nil,
 	}
 	parts := strings.Split(event.body, " ")
 	directive := parts[0]
@@ -520,7 +518,6 @@ func handleEmptyBody(event *BotGame) bool {
 		ReplyChannelId: event.ReplyChannel.ID,
 		Type:           "command",
 		UserId:         player.Id,
-		Quit:           nil,
 	}
 	if player.Name == "" {
 		response.Message = "/echo You must have a name to play Waving Hands.\n"

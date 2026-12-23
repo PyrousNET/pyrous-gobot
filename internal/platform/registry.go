@@ -31,6 +31,11 @@ func NewRegistry(adapters ...Adapter) (*Registry, error) {
 		if id != adapter.ID() {
 			return nil, fmt.Errorf("register adapter: ID %q must not contain surrounding whitespace", adapter.ID())
 		}
+		if strings.IndexFunc(id, func(r rune) bool {
+			return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-')
+		}) >= 0 {
+			return nil, fmt.Errorf("register adapter %q: ID may contain only letters, digits, '_' and '-'", id)
+		}
 		if _, exists := r.byID[id]; exists {
 			return nil, fmt.Errorf("register adapter %q: duplicate ID", id)
 		}

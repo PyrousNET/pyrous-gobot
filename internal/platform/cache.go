@@ -12,11 +12,15 @@ import (
 type ScopedCache struct {
 	base   cache.Cache
 	prefix string
-	legacy bool
 }
 
 func NewScopedCache(base cache.Cache, adapterID string) *ScopedCache {
-	return &ScopedCache{base: base, prefix: "platform:" + adapterID + ":", legacy: adapterID == "mattermost"}
+	if adapterID == "mattermost" {
+		// Preserve existing Mattermost keys so old values and TTLs keep their
+		// original meaning and cannot reappear as a fallback after expiration.
+		return &ScopedCache{base: base}
+	}
+	return &ScopedCache{base: base, prefix: "platform:" + adapterID + ":"}
 }
 
 func (c *ScopedCache) key(key string) string { return c.prefix + key }
@@ -32,11 +36,7 @@ func (c *ScopedCache) PutAll(values map[string]interface{}) {
 }
 
 func (c *ScopedCache) Get(key string) (interface{}, bool, error) {
-	value, ok, err := c.base.Get(c.key(key))
-	if ok || err != nil || !c.legacy {
-		return value, ok, err
-	}
-	return c.base.Get(key)
+	return c.base.Get(c.key(key))
 }
 
 func (c *ScopedCache) GetAll(keys []string) map[string]interface{} {
@@ -49,24 +49,11 @@ func (c *ScopedCache) GetAll(keys []string) map[string]interface{} {
 	for key, value := range values {
 		result[strings.TrimPrefix(key, c.prefix)] = value
 	}
-	if c.legacy {
-		for _, key := range keys {
-			if _, ok := result[key]; ok {
-				continue
-			}
-			if value, ok, _ := c.base.Get(key); ok {
-				result[key] = value
-			}
-		}
-	}
 	return result
 }
 
 func (c *ScopedCache) Clean(key string) {
 	c.base.Clean(c.key(key))
-	if c.legacy {
-		c.base.Clean(key)
-	}
 }
 
 func (c *ScopedCache) GetKeys(prefix string) ([]string, error) {
@@ -74,27 +61,17 @@ func (c *ScopedCache) GetKeys(prefix string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]struct{}, len(keys))
-	for i, key := range keys {
-		keys[i] = strings.TrimPrefix(key, c.prefix)
-		seen[keys[i]] = struct{}{}
-	}
-	if c.legacy {
-		legacyKeys, err := c.base.GetKeys(prefix)
-		if err != nil {
-			return keys, err
+	result := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if c.prefix != "" && !strings.HasPrefix(key, c.prefix) {
+			continue
 		}
-		for _, key := range legacyKeys {
-			if strings.HasPrefix(key, "platform:") {
-				continue
-			}
-			if _, ok := seen[key]; !ok {
-				keys = append(keys, key)
-				seen[key] = struct{}{}
-			}
+		if c.prefix == "" && strings.HasPrefix(key, "platform:") {
+			continue
 		}
+		result = append(result, strings.TrimPrefix(key, c.prefix))
 	}
-	return keys, nil
+	return result, nil
 }
 
 func (c *ScopedCache) CleanAll() {
@@ -103,17 +80,10 @@ func (c *ScopedCache) CleanAll() {
 		return
 	}
 	for _, key := range keys {
-		c.base.Clean(key)
-	}
-	if c.legacy {
-		keys, err = c.base.GetKeys("")
-		if err != nil {
-			return
-		}
-		for _, key := range keys {
-			if !strings.HasPrefix(key, "platform:") {
-				c.base.Clean(key)
-			}
+		inScope := c.prefix != "" && strings.HasPrefix(key, c.prefix)
+		isLegacyMattermostKey := c.prefix == "" && !strings.HasPrefix(key, "platform:")
+		if inScope || isLegacyMattermostKey {
+			c.base.Clean(key)
 		}
 	}
 }

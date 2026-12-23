@@ -1,6 +1,55 @@
 package comms
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/pyrousnet/pyrous-gobot/internal/cache"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
+)
+
+type failingShutdownAdapter struct {
+	platform.Adapter
+	attempts int
+}
+
+func TestMessageDispatcherStopsOnContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	handler := MessageHandler{ResponseCh: make(chan Response)}
+	done := handler.StartMessageHandler(ctx)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("message dispatcher did not stop after context cancellation")
+	}
+}
+
+func (a *failingShutdownAdapter) ID() string { return "test" }
+func (a *failingShutdownAdapter) Send(context.Context, platform.Response) error {
+	a.attempts++
+	return errors.New("partial shutdown send failed")
+}
+
+func TestShutdownResponseIsNotRetriedAfterPartialFailure(t *testing.T) {
+	adapter := &failingShutdownAdapter{}
+	shutdownCalled := false
+	handler := MessageHandler{Adapter: adapter, Cache: cache.GetLocalCache()}
+	err := handler.sendWithRetry(context.Background(), &Response{
+		Type: "shutdown", Message: "restart", Shutdown: func() { shutdownCalled = true },
+	})
+	if err == nil {
+		t.Fatal("sendWithRetry() error = nil, want failure")
+	}
+	if adapter.attempts != 1 {
+		t.Fatalf("shutdown send attempts = %d, want 1", adapter.attempts)
+	}
+	if shutdownCalled {
+		t.Fatal("shutdown cancellation ran after failed send")
+	}
+}
 
 func TestMessageOrderingTableDriven(t *testing.T) {
 	tests := []struct {
@@ -47,7 +96,7 @@ func TestMessageOrderingTableDriven(t *testing.T) {
 			}
 
 			for i := range tt.msgs {
-				h.enqueueAndSend(&tt.msgs[i])
+				h.enqueueAndSend(context.Background(), &tt.msgs[i])
 			}
 
 			for ch, want := range tt.expect {

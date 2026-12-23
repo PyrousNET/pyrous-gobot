@@ -26,7 +26,7 @@ func (h *Handler) HandleCommand(ctx context.Context, message platform.Message) e
 		}
 		bc.ReplyChannel = &channel
 	}
-	bc.Quit = h.Quit
+	bc.Shutdown = h.Shutdown
 
 	if err := cmds.CallCommand(bc); err != nil {
 		log.Printf("Error executing command: %v", err)

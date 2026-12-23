@@ -32,7 +32,7 @@ type Response struct {
 	Type           string
 	UserId         string
 	ReplyToID      string
-	Quit           chan bool
+	Shutdown       context.CancelFunc
 	Seq            uint64
 }
 

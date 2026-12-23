@@ -35,7 +35,7 @@ func TestScopedCachesKeepAdapterStateSeparate(t *testing.T) {
 	}
 }
 
-func TestMattermostScopedCacheReadsExistingUnscopedState(t *testing.T) {
+func TestMattermostKeepsLegacyNamespaceWithoutFallbackResurrection(t *testing.T) {
 	base := cache.GetLocalCache()
 	base.CleanAll()
 	base.Put("user-ben", "existing value")
@@ -47,6 +47,13 @@ func TestMattermostScopedCacheReadsExistingUnscopedState(t *testing.T) {
 	if got, err := mattermost.GetKeys("user-"); err != nil || !reflect.DeepEqual(got, []string{"user-ben"}) {
 		t.Fatalf("GetKeys() = %v, %v; want legacy user key", got, err)
 	}
+
+	base.Put("user-ben", "expired legacy state")
+	mattermost.Put("user-ben", "current state")
+	mattermost.Clean("user-ben")
+	if _, ok, err := mattermost.Get("user-ben"); err != nil || ok {
+		t.Fatalf("Get() after scoped value expires = (%v, %t, %v); stale legacy state must not return", nil, ok, err)
+	}
 }
 
 func TestMattermostCleanAllRemovesLegacyKeysWithoutRemovingOtherAdapters(t *testing.T) {
@@ -57,6 +64,9 @@ func TestMattermostCleanAllRemovesLegacyKeysWithoutRemovingOtherAdapters(t *test
 	discord := NewScopedCache(base, "discord")
 	mattermost.Put("user", "Mattermost state")
 	discord.Put("user", "Discord state")
+	base.Put("unrelated-platform:discord:user", "not in namespace")
+	other := NewScopedCache(base, "other")
+	other.Put("user", "Other platform state")
 
 	mattermost.CleanAll()
 
@@ -68,5 +78,10 @@ func TestMattermostCleanAllRemovesLegacyKeysWithoutRemovingOtherAdapters(t *test
 	}
 	if got, ok, _ := discord.Get("user"); !ok || got != "Discord state" {
 		t.Fatalf("Discord state after Mattermost CleanAll = %v, %t", got, ok)
+	}
+	base.Put("unrelated-platform:discord:user", "not in namespace")
+	discord.CleanAll()
+	if _, ok, _ := base.Get("unrelated-platform:discord:user"); !ok {
+		t.Fatal("Discord CleanAll removed a key outside its namespace")
 	}
 }

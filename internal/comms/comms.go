@@ -30,26 +30,37 @@ type MessageHandler struct {
 	sendOverride func(*Response)
 }
 
-func (h *MessageHandler) StartMessageHandler() {
+func (h *MessageHandler) StartMessageHandler(ctx context.Context) <-chan struct{} {
 	h.expected = make(map[string]uint64)
 	h.pending = make(map[string]map[uint64]*Response)
 	h.nextSeq = make(map[string]uint64)
+	done := make(chan struct{})
 	go func() {
-		for r := range h.ResponseCh {
-			func(resp Response) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						stdlog.Printf("message handler panic: %v", rec)
-					}
-				}()
-				h.enqueueAndSend(&resp)
-			}(r)
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case r, ok := <-h.ResponseCh:
+				if !ok {
+					return
+				}
+				func(resp Response) {
+					defer func() {
+						if rec := recover(); rec != nil {
+							stdlog.Printf("message handler panic: %v", rec)
+						}
+					}()
+					h.enqueueAndSend(ctx, &resp)
+				}(r)
+			}
 		}
 	}()
+	return done
 }
 
 // enqueueAndSend sequences messages per channel and dispatches them in order.
-func (h *MessageHandler) enqueueAndSend(r *Response) {
+func (h *MessageHandler) enqueueAndSend(ctx context.Context, r *Response) {
 	ch := r.ReplyChannelId
 
 	h.seqMu.Lock()
@@ -77,14 +88,14 @@ func (h *MessageHandler) enqueueAndSend(r *Response) {
 		delete(h.pending[ch], next)
 		h.expected[ch] = next + 1
 		h.seqMu.Unlock()
-		h.SendMessage(resp)
+		h.SendMessage(ctx, resp)
 		h.seqMu.Lock()
 		next = h.expected[ch]
 	}
 	h.seqMu.Unlock()
 }
 
-func (h *MessageHandler) SendMessage(r *Response) {
+func (h *MessageHandler) SendMessage(ctx context.Context, r *Response) {
 	if h.sendOverride != nil {
 		h.sendOverride(r)
 		return
@@ -94,11 +105,11 @@ func (h *MessageHandler) SendMessage(r *Response) {
 	}
 
 	start := time.Now()
-	err := h.sendWithRetry(r)
+	err := h.sendWithRetry(ctx, r)
 	stdlog.Printf("[msg] type=%s channel=%s user=%s len=%d dur=%s err=%v", r.Type, r.ReplyChannelId, r.UserId, len(r.Message), time.Since(start), err)
 }
 
-func (h *MessageHandler) sendWithRetry(r *Response) error {
+func (h *MessageHandler) sendWithRetry(ctx context.Context, r *Response) error {
 	const maxAttempts = 3
 	backoff := 200 * time.Millisecond
 	var err error
@@ -107,8 +118,14 @@ func (h *MessageHandler) sendWithRetry(r *Response) error {
 	}
 	r.AdapterID = h.Adapter.ID()
 
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		err = h.Adapter.Send(context.Background(), *r)
+	attempts := maxAttempts
+	if r.Type == "shutdown" {
+		// The adapter can perform part of a shutdown reply before returning an
+		// error. Retrying could then deliver duplicate notifications.
+		attempts = 1
+	}
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err = h.Adapter.Send(ctx, *r)
 		if err == nil {
 			if r.Type == "shutdown" {
 				marker, _ := json.Marshal(map[string]string{
@@ -116,14 +133,20 @@ func (h *MessageHandler) sendWithRetry(r *Response) error {
 					"channel": r.ReplyChannelId,
 				})
 				h.Cache.Put("sys_restarted_by_user", marker)
-				if r.Quit != nil {
-					r.Quit <- true
+				if r.Shutdown != nil {
+					r.Shutdown()
 				}
 			}
 			return nil
 		}
-		if attempt < maxAttempts {
-			time.Sleep(backoff)
+		if attempt < attempts {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
 			backoff *= 2
 		}
 	}

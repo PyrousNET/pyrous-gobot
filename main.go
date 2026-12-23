@@ -44,12 +44,14 @@ func main() {
 
 	botCache := cache.GetCachingMechanism(cfg.Server.CACHE_URI)
 	botPubsub := pubsub.GetPubsub(cfg.Server.CACHE_URI)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	handlers := make(map[string]platform.Handler, len(adapters))
 	commandHandlers := make(map[string]*handler.Handler, len(adapters))
 	for _, adapter := range registry.Adapters() {
 		adapterCache := platform.NewScopedCache(botCache, adapter.ID())
 		adapterPubsub := pubsub.NewScoped(botPubsub, adapter.ID())
-		botHandler, handlerErr := handler.NewHandler(adapter, adapterCache, adapterPubsub)
+		botHandler, handlerErr := handler.NewHandler(ctx, adapter, adapterCache, adapterPubsub)
 		if handlerErr != nil {
 			log.Fatalln(handlerErr.Error())
 		}
@@ -58,43 +60,41 @@ func main() {
 	}
 
 	notifier := newSystemdNotifier()
-	quit := make(chan bool)
 	for _, botHandler := range commandHandlers {
-		botHandler.Quit = quit
+		botHandler.Shutdown = cancel
 	}
 
 	sigQuit := make(chan os.Signal, 1)
 	signal.Notify(sigQuit, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 	go func() {
-		<-sigQuit
-		log.Print("Received signal, initiating graceful shutdown...")
-		close(quit)
+		select {
+		case <-sigQuit:
+			log.Print("Received signal, initiating graceful shutdown...")
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 
-	run(registry, handlers, commandHandlers, notifier, quit)
+	run(ctx, cancel, registry, handlers, commandHandlers, notifier)
 }
 
-func run(registry *platform.Registry, handlers map[string]platform.Handler, commandHandlers map[string]*handler.Handler, notifier *systemdNotifier, quit chan bool) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
+func run(ctx context.Context, cancel context.CancelFunc, registry *platform.Registry, handlers map[string]platform.Handler, commandHandlers map[string]*handler.Handler, notifier *systemdNotifier) {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		if err := registry.Run(ctx, handlers); err != nil {
 			log.Printf("adapter runtime stopped: %v", err)
-			select {
-			case quit <- true:
-			case <-ctx.Done():
-			}
+			cancel()
 		}
 	}()
 
 	for _, adapter := range registry.Adapters() {
 		adapter := adapter
 		botHandler := commandHandlers[adapter.ID()]
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			for ctx.Err() == nil {
 				if err := adapter.KeepAlive(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("error keeping %s bot active: %v", adapter.ID(), err)
@@ -112,7 +112,13 @@ func run(registry *platform.Registry, handlers map[string]platform.Handler, comm
 		bc.SetPubsub(botHandler.Pubsub)
 		bc.SetCache(botHandler.Cache)
 		bc.ResponseChannel = botHandler.ResponseChannel
-		go commands.Scheduler(bc)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := commands.Scheduler(ctx, bc); err != nil && ctx.Err() == nil {
+				log.Printf("%s reminder scheduler stopped: %v", adapter.ID(), err)
+			}
+		}()
 	}
 
 	if notifier != nil {
@@ -120,12 +126,15 @@ func run(registry *platform.Registry, handlers map[string]platform.Handler, comm
 		notifier.StartWatchdog(ctx)
 	}
 
-	<-quit
+	<-ctx.Done()
 	if notifier != nil {
 		notifier.NotifyStopping()
 	}
 	cancel()
 	wg.Wait()
+	for _, botHandler := range commandHandlers {
+		<-botHandler.Done
+	}
 	if notifier != nil {
 		notifier.Close()
 	}

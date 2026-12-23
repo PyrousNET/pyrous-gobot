@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -48,6 +49,8 @@ func TestNewRegistryRejectsInvalidOrDuplicateIDs(t *testing.T) {
 		{name: "nil adapter", adapters: []Adapter{nil}},
 		{name: "empty ID", adapters: []Adapter{testAdapter{}}},
 		{name: "whitespace ID", adapters: []Adapter{testAdapter{id: " chat "}}},
+		{name: "namespace delimiter ID", adapters: []Adapter{testAdapter{id: "chat:discord"}}},
+		{name: "glob wildcard ID", adapters: []Adapter{testAdapter{id: "chat*"}}},
 		{name: "duplicate ID", adapters: []Adapter{testAdapter{id: "chat"}, testAdapter{id: "chat"}}},
 	}
 	for _, tt := range tests {
@@ -75,7 +78,7 @@ func TestRegistrySendRoutesToNamedAdapter(t *testing.T) {
 	if err := registry.Send(context.Background(), response); !errors.Is(err, wantErr) {
 		t.Fatalf("Send() error = %v, want %v", err, wantErr)
 	}
-	if got != response {
+	if !reflect.DeepEqual(got, response) {
 		t.Fatalf("sent response = %#v, want %#v", got, response)
 	}
 }
