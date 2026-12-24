@@ -96,6 +96,12 @@ func (a *Adapter) Send(ctx context.Context, response platform.Response) error {
 		if response.UserId != "" {
 			direct, _, err := a.client.Client.CreateDirectChannel(ctx, a.client.BotUser.Id, response.UserId)
 			if err == nil && direct != nil && direct.Id == response.ReplyChannelId {
+				if strings.HasPrefix(command, "/") {
+					quoted := strings.Split(command, "\"")
+					if len(quoted) > 1 && quoted[1] != "" {
+						command = quoted[1]
+					}
+				}
 				_, _, err = a.client.Client.ExecuteCommandWithTeam(ctx, direct.Id, a.client.BotTeam.Id, command)
 				return err
 			}
@@ -193,15 +199,18 @@ func (a *Adapter) runSession(ctx context.Context, ws *model.WebSocketClient, han
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go drainResponses(sessionCtx, ws)
+	go cancelOnPingTimeout(sessionCtx, ws.PingTimeoutChannel, cancel)
 	for {
 		select {
 		case <-ctx.Done():
 			cancel()
 			pool.wait()
 			return ctx.Err()
-		case <-ws.PingTimeoutChannel:
-			cancel()
+		case <-sessionCtx.Done():
 			pool.wait()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			return errors.New("Mattermost websocket heartbeat timeout")
 		case event, ok := <-ws.EventChannel:
 			if !ok {
@@ -234,6 +243,14 @@ func (a *Adapter) runSession(ctx context.Context, ws *model.WebSocketClient, han
 				}
 			})
 		}
+	}
+}
+
+func cancelOnPingTimeout(ctx context.Context, pingTimeout <-chan bool, cancel context.CancelFunc) {
+	select {
+	case <-ctx.Done():
+	case <-pingTimeout:
+		cancel()
 	}
 }
 

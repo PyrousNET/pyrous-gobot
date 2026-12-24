@@ -14,7 +14,7 @@ import (
 	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 )
 
-func TestSendCommandUsesTeamIDOnlyForDirectMessages(t *testing.T) {
+func TestSendCommandPreservesDirectMessageCommandBehavior(t *testing.T) {
 	var commandArgs model.CommandArgs
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -38,22 +38,25 @@ func TestSendCommandUsesTeamIDOnlyForDirectMessages(t *testing.T) {
 	}
 	adapter := New(client)
 	tests := []struct {
-		name       string
-		channelID  string
-		wantTeamID string
+		name        string
+		channelID   string
+		message     string
+		wantTeamID  string
+		wantCommand string
 	}{
-		{name: "direct message", channelID: "dm-channel", wantTeamID: "team-id"},
-		{name: "public channel", channelID: "public-channel"},
+		{name: "direct message", channelID: "dm-channel", message: "hello", wantTeamID: "team-id", wantCommand: "/echo hello"},
+		{name: "quoted slash command in direct message", channelID: "dm-channel", message: `/echo "hello from ben"`, wantTeamID: "team-id", wantCommand: "hello from ben"},
+		{name: "public channel", channelID: "public-channel", message: "hello", wantCommand: "/echo hello"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			commandArgs = model.CommandArgs{}
 			if err := adapter.Send(context.Background(), platform.Response{
-				Type: "command", ReplyChannelId: tt.channelID, UserId: "user-id", Message: "hello",
+				Type: "command", ReplyChannelId: tt.channelID, UserId: "user-id", Message: tt.message,
 			}); err != nil {
 				t.Fatalf("Send() error = %v", err)
 			}
-			if commandArgs.ChannelId != tt.channelID || commandArgs.TeamId != tt.wantTeamID || commandArgs.Command != "/echo hello" {
+			if commandArgs.ChannelId != tt.channelID || commandArgs.TeamId != tt.wantTeamID || commandArgs.Command != tt.wantCommand {
 				t.Fatalf("command args = %#v", commandArgs)
 			}
 		})
@@ -114,8 +117,10 @@ func TestEventWorkerPoolSubmitCanBeCancelledWhileFull(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	pingTimeout := make(chan bool, 1)
+	go cancelOnPingTimeout(ctx, pingTimeout, cancel)
 	started := time.Now()
+	pingTimeout <- true
 	if pool.submit(ctx, func() {}) {
 		t.Fatal("worker submitted after cancellation while pool was full")
 	}

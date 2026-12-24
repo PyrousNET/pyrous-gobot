@@ -3,6 +3,7 @@ package comms
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -24,6 +25,57 @@ func TestMessageDispatcherStopsOnContextCancellation(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("message dispatcher did not stop after context cancellation")
+	}
+}
+
+type blockingChannelAdapter struct {
+	platform.Adapter
+	startedA chan struct{}
+	releaseA chan struct{}
+	sentB    chan struct{}
+}
+
+func (a *blockingChannelAdapter) ID() string { return "test" }
+func (a *blockingChannelAdapter) Send(_ context.Context, response platform.Response) error {
+	if response.ReplyChannelId == "channel-a" {
+		close(a.startedA)
+		<-a.releaseA
+		return nil
+	}
+	if response.ReplyChannelId == "channel-b" {
+		close(a.sentB)
+	}
+	return nil
+}
+
+func TestSlowChannelDoesNotBlockAnotherChannel(t *testing.T) {
+	adapter := &blockingChannelAdapter{
+		startedA: make(chan struct{}),
+		releaseA: make(chan struct{}),
+		sentB:    make(chan struct{}),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handler := MessageHandler{Adapter: adapter, ResponseCh: make(chan Response, 2)}
+	done := handler.StartMessageHandler(ctx)
+	handler.ResponseCh <- Response{ReplyChannelId: "channel-a", Type: "post", Message: "slow"}
+	select {
+	case <-adapter.startedA:
+	case <-time.After(time.Second):
+		t.Fatal("channel A send did not start")
+	}
+	handler.ResponseCh <- Response{ReplyChannelId: "channel-b", Type: "post", Message: "fast"}
+	select {
+	case <-adapter.sentB:
+	case <-time.After(time.Second):
+		t.Fatal("channel B was blocked by the channel A send")
+	}
+	close(adapter.releaseA)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("response dispatcher did not stop")
 	}
 }
 
@@ -85,29 +137,39 @@ func TestMessageOrderingTableDriven(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := MessageHandler{
 				ResponseCh: make(chan Response, len(tt.msgs)),
-				expected:   make(map[string]uint64),
-				pending:    make(map[string]map[uint64]*Response),
-				nextSeq:    make(map[string]uint64),
 			}
 
-			got := make(map[string][]uint64)
+			got := make(chan Response, len(tt.msgs))
 			h.sendOverride = func(r *Response) {
-				got[r.ReplyChannelId] = append(got[r.ReplyChannelId], r.Seq)
+				got <- *r
 			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := h.StartMessageHandler(ctx)
 
 			for i := range tt.msgs {
-				h.enqueueAndSend(context.Background(), &tt.msgs[i])
+				h.ResponseCh <- tt.msgs[i]
 			}
 
-			for ch, want := range tt.expect {
-				seqs := got[ch]
-				if len(seqs) != len(want) {
-					t.Fatalf("channel %s expected %d messages, got %d", ch, len(want), len(seqs))
+			wantCount := 0
+			for _, want := range tt.expect {
+				wantCount += len(want)
+			}
+			gotByChannel := make(map[string][]uint64)
+			for range wantCount {
+				select {
+				case response := <-got:
+					gotByChannel[response.ReplyChannelId] = append(gotByChannel[response.ReplyChannelId], response.Seq)
+				case <-time.After(time.Second):
+					cancel()
+					t.Fatal("timed out waiting for ordered replies")
 				}
-				for i := range want {
-					if seqs[i] != want[i] {
-						t.Fatalf("channel %s at %d expected %d, got %d", ch, i, want[i], seqs[i])
-					}
+			}
+			cancel()
+			<-done
+			for ch, want := range tt.expect {
+				seqs := gotByChannel[ch]
+				if !reflect.DeepEqual(seqs, want) {
+					t.Fatalf("channel %s sequence = %v, want %v", ch, seqs, want)
 				}
 			}
 		})

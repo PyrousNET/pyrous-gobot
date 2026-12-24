@@ -26,17 +26,32 @@ type MessageHandler struct {
 	pending  map[string]map[uint64]*Response
 	nextSeq  map[string]uint64
 
+	dispatchMu    sync.Mutex
+	channelQueues map[string]*responseQueue
+	sendSlots     chan struct{}
+	workers       sync.WaitGroup
+
 	// sendOverride is used in tests to bypass adapter calls.
 	sendOverride func(*Response)
+}
+
+type responseQueue struct {
+	items []*Response
+	wake  chan struct{}
 }
 
 func (h *MessageHandler) StartMessageHandler(ctx context.Context) <-chan struct{} {
 	h.expected = make(map[string]uint64)
 	h.pending = make(map[string]map[uint64]*Response)
 	h.nextSeq = make(map[string]uint64)
+	h.channelQueues = make(map[string]*responseQueue)
+	h.sendSlots = make(chan struct{}, 16)
 	done := make(chan struct{})
 	go func() {
-		defer close(done)
+		defer func() {
+			h.workers.Wait()
+			close(done)
+		}()
 		for {
 			select {
 			case <-ctx.Done():
@@ -80,6 +95,7 @@ func (h *MessageHandler) enqueueAndSend(ctx context.Context, r *Response) {
 	}
 
 	next := h.expected[ch]
+	ready := make([]*Response, 0, 1)
 	for {
 		resp, ok := h.pending[ch][next]
 		if !ok {
@@ -87,12 +103,70 @@ func (h *MessageHandler) enqueueAndSend(ctx context.Context, r *Response) {
 		}
 		delete(h.pending[ch], next)
 		h.expected[ch] = next + 1
-		h.seqMu.Unlock()
-		h.SendMessage(ctx, resp)
-		h.seqMu.Lock()
-		next = h.expected[ch]
+		ready = append(ready, resp)
+		next++
 	}
 	h.seqMu.Unlock()
+	for _, response := range ready {
+		h.dispatch(ctx, response)
+	}
+}
+
+func (h *MessageHandler) dispatch(ctx context.Context, response *Response) {
+	channel := response.ReplyChannelId
+	h.dispatchMu.Lock()
+	if h.channelQueues == nil {
+		h.channelQueues = make(map[string]*responseQueue)
+	}
+	queue, exists := h.channelQueues[channel]
+	if !exists {
+		queue = &responseQueue{wake: make(chan struct{}, 1)}
+		h.channelQueues[channel] = queue
+		h.workers.Add(1)
+		go h.dispatchChannel(ctx, queue)
+	}
+	queue.items = append(queue.items, response)
+	h.dispatchMu.Unlock()
+	select {
+	case queue.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (h *MessageHandler) dispatchChannel(ctx context.Context, queue *responseQueue) {
+	defer h.workers.Done()
+	for {
+		h.dispatchMu.Lock()
+		var response *Response
+		if len(queue.items) > 0 {
+			response = queue.items[0]
+			queue.items[0] = nil
+			queue.items = queue.items[1:]
+		}
+		h.dispatchMu.Unlock()
+		if response == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-queue.wake:
+				continue
+			}
+		}
+		select {
+		case h.sendSlots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		func() {
+			defer func() { <-h.sendSlots }()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					stdlog.Printf("message send panic: %v", recovered)
+				}
+			}()
+			h.SendMessage(ctx, response)
+		}()
+	}
 }
 
 func (h *MessageHandler) SendMessage(ctx context.Context, r *Response) {
