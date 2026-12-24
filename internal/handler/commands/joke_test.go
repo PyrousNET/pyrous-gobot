@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	"github.com/pyrousnet/pyrous-gobot/internal/jokes"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
 )
 
@@ -97,7 +97,7 @@ func TestJokefeedbackAppendsRatingAndCommentToCSV(t *testing.T) {
 	event := BotCommand{
 		body:            "2 The punchline did not follow",
 		sender:          "@alice",
-		ReplyChannel:    &model.Channel{Id: "channel-id"},
+		ReplyChannel:    &platform.Channel{ID: "channel-id"},
 		ResponseChannel: responses,
 		cache:           c,
 	}
@@ -154,7 +154,7 @@ func TestDifferentUsersCanRateTheSameJokeOnceEach(t *testing.T) {
 
 	for _, vote := range []struct{ sender, body string }{{"@alice", "4 funny"}, {"@alice", "1 duplicate"}, {"@bob", "5 great"}} {
 		responses := make(chan comms.Response, 1)
-		event := BotCommand{body: vote.body, sender: vote.sender, ReplyChannel: &model.Channel{Id: "channel-id"}, ResponseChannel: responses, cache: c}
+		event := BotCommand{body: vote.body, sender: vote.sender, ReplyChannel: &platform.Channel{ID: "channel-id"}, ResponseChannel: responses, cache: c}
 		if err := (BotCommand{}).Jokefeedback(event); err != nil {
 			t.Fatalf("Jokefeedback(%q) error = %v", vote.body, err)
 		}
@@ -188,7 +188,7 @@ func TestDifferentUsersCanRateTheSameJokeOnceEach(t *testing.T) {
 
 func TestJokefeedbackRejectsRatingsOutsideOneToFive(t *testing.T) {
 	responses := make(chan comms.Response, 1)
-	event := BotCommand{body: "6", ReplyChannel: &model.Channel{Id: "channel-id"}, ResponseChannel: responses}
+	event := BotCommand{body: "6", ReplyChannel: &platform.Channel{ID: "channel-id"}, ResponseChannel: responses}
 	if err := (BotCommand{}).Jokefeedback(event); err != nil {
 		t.Fatalf("Jokefeedback() error = %v", err)
 	}
@@ -239,7 +239,7 @@ func TestRedditFailureUsesDadJokeDailyBackup(t *testing.T) {
 func TestFetchJokeSendsDMAndSillyPostWhenAllProvidersFail(t *testing.T) {
 	responses := make(chan comms.Response, 2)
 	event := BotCommand{
-		ReplyChannel:    &model.Channel{Id: "test-channel"},
+		ReplyChannel:    &platform.Channel{ID: "test-channel"},
 		ResponseChannel: responses,
 	}
 	provider := &testJokeProvider{err: errors.New("upstream unavailable")}

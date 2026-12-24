@@ -1,10 +1,10 @@
 package commands
 
 import (
-	"github.com/mattermost/mattermost/server/public/model"
+	"context"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/pubsub"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
 	"sync"
@@ -24,14 +24,13 @@ func TestBotCommand_React(t *testing.T) {
 		body            string
 		sender          string
 		target          string
-		mm              *mmclient.MMClient
 		settings        *settings.Settings
-		ReplyChannel    *model.Channel
+		ReplyChannel    *platform.Channel
 		ResponseChannel chan comms.Response
 		method          Method
 		cache           cache.Cache
 		pubsub          pubsub.Pubsub
-		Quit            chan bool
+		Shutdown        context.CancelFunc
 	}
 	type args struct {
 		event BotCommand
@@ -49,26 +48,24 @@ func TestBotCommand_React(t *testing.T) {
 				body:            "test",
 				sender:          "@test",
 				target:          "",
-				mm:              nil,
 				settings:        nil,
-				ReplyChannel:    &model.Channel{Id: "test"},
+				ReplyChannel:    &platform.Channel{ID: "test"},
 				ResponseChannel: make(chan comms.Response, 1),
 				method:          Method{},
 				cache:           &cache.MockCache{},
-				Quit:            make(chan bool),
+				Shutdown:        func() {},
 			},
 			args: args{
 				event: BotCommand{
 					body:            "test",
 					sender:          "@test",
 					target:          "",
-					mm:              nil,
 					settings:        sttngs,
-					ReplyChannel:    &model.Channel{Id: "test"},
+					ReplyChannel:    &platform.Channel{ID: "test"},
 					ResponseChannel: make(chan comms.Response, 1),
 					method:          Method{},
 					cache:           &cache.MockCache{},
-					Quit:            make(chan bool),
+					Shutdown:        func() {},
 				},
 			},
 			wantErr: false,
@@ -80,26 +77,24 @@ func TestBotCommand_React(t *testing.T) {
 				body:            "TeSt   ",
 				sender:          "@test",
 				target:          "",
-				mm:              nil,
 				settings:        nil,
-				ReplyChannel:    &model.Channel{Id: "test"},
+				ReplyChannel:    &platform.Channel{ID: "test"},
 				ResponseChannel: make(chan comms.Response, 1),
 				method:          Method{},
 				cache:           &cache.MockCache{},
-				Quit:            make(chan bool),
+				Shutdown:        func() {},
 			},
 			args: args{
 				event: BotCommand{
 					body:            "TeSt   ",
 					sender:          "@test",
 					target:          "",
-					mm:              nil,
 					settings:        sttngs,
-					ReplyChannel:    &model.Channel{Id: "test"},
+					ReplyChannel:    &platform.Channel{ID: "test"},
 					ResponseChannel: make(chan comms.Response, 1),
 					method:          Method{},
 					cache:           &cache.MockCache{},
-					Quit:            make(chan bool),
+					Shutdown:        func() {},
 				},
 			},
 			wantErr: false,
@@ -112,14 +107,13 @@ func TestBotCommand_React(t *testing.T) {
 				body:            tt.fields.body,
 				sender:          tt.fields.sender,
 				target:          tt.fields.target,
-				mm:              tt.fields.mm,
 				settings:        tt.fields.settings,
 				ReplyChannel:    tt.fields.ReplyChannel,
 				ResponseChannel: tt.fields.ResponseChannel,
 				method:          tt.fields.method,
 				cache:           tt.fields.cache,
 				pubsub:          tt.fields.pubsub,
-				Quit:            tt.fields.Quit,
+				Shutdown:        tt.fields.Shutdown,
 			}
 			var r comms.Response
 			if err := bc.React(tt.args.event); (err != nil) != tt.wantErr {

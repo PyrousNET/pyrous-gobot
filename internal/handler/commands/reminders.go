@@ -53,7 +53,6 @@ func (bc BotCommand) Reminders(event BotCommand) error {
 			Message:        "You have no reminders.",
 			Type:           "dm",
 			UserId:         u.Id,
-			Quit:           nil,
 		}
 
 		event.ResponseChannel <- r
@@ -67,7 +66,6 @@ func (bc BotCommand) Reminders(event BotCommand) error {
 			Message:        msg,
 			Type:           "dm",
 			UserId:         u.Id,
-			Quit:           nil,
 		}
 
 		event.ResponseChannel <- r

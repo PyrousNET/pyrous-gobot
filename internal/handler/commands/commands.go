@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	"github.com/pyrousnet/pyrous-gobot/internal/pubsub"
@@ -13,16 +14,14 @@ import (
 
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
-
-	"github.com/mattermost/mattermost/server/public/model"
 )
 
 type (
 	Commands struct {
 		availableMethods []Method
-		Mm               *mmclient.MMClient
+		Adapter          platform.Adapter
 		Settings         *settings.Settings
 		Cache            cache.Cache
 		Pubsub           pubsub.Pubsub
@@ -37,14 +36,14 @@ type (
 		body            string
 		sender          string
 		target          string
-		mm              *mmclient.MMClient
+		adapter         platform.Adapter
 		settings        *settings.Settings
-		ReplyChannel    *model.Channel
+		ReplyChannel    *platform.Channel
 		ResponseChannel chan comms.Response
 		method          Method
 		cache           cache.Cache
 		pubsub          pubsub.Pubsub
-		Quit            chan bool
+		Shutdown        context.CancelFunc
 	}
 
 	Response struct {
@@ -56,10 +55,10 @@ type (
 	}
 )
 
-func NewCommands(settings *settings.Settings, mm *mmclient.MMClient, cache cache.Cache, pubsub pubsub.Pubsub) *Commands {
+func NewCommands(settings *settings.Settings, adapter platform.Adapter, cache cache.Cache, pubsub pubsub.Pubsub) *Commands {
 	commands := Commands{
 		Settings: settings,
-		Mm:       mm,
+		Adapter:  adapter,
 		Cache:    cache,
 		Pubsub:   pubsub,
 	}
@@ -107,7 +106,7 @@ func (c *Commands) NewBotCommand(post string, sender string) (BotCommand, error)
 		return BotCommand{}, err
 	}
 
-	replyChannel := &model.Channel{}
+	replyChannel := &platform.Channel{}
 	var rcn string
 	if len(ps) > 0 {
 		if ps[0] == "in" {
@@ -116,13 +115,12 @@ func (c *Commands) NewBotCommand(post string, sender string) (BotCommand, error)
 				ps = append(ps[:0], ps[2:]...)
 
 				if rcn != "" {
-					c, _ := c.Mm.GetChannel(rcn)
-					if c != nil {
-						replyChannel = c
-					} else {
-						log.Default().Println(err)
-						return BotCommand{}, fmt.Errorf(`The channel "%s" could not be found.`, rcn)
+					channel, resolveErr := c.Adapter.ResolveChannel(context.Background(), rcn)
+					if resolveErr != nil {
+						log.Default().Println(resolveErr)
+						return BotCommand{}, fmt.Errorf(`The channel "%s" could not be found: %w`, rcn, resolveErr)
 					}
+					replyChannel = &channel
 
 				}
 			}
@@ -132,7 +130,7 @@ func (c *Commands) NewBotCommand(post string, sender string) (BotCommand, error)
 	body := strings.Join(ps[:], " ")
 
 	return BotCommand{
-		mm:           c.Mm,
+		adapter:      c.Adapter,
 		settings:     c.Settings,
 		body:         body,
 		target:       commandToken,
@@ -183,6 +181,10 @@ func (bc *BotCommand) SetCache(c cache.Cache) {
 
 func (bc *BotCommand) SetPubsub(ps pubsub.Pubsub) {
 	bc.pubsub = ps
+}
+
+func (bc *BotCommand) SetAdapter(adapter platform.Adapter) {
+	bc.adapter = adapter
 }
 
 var diceCommandPattern = regexp.MustCompile(`(?i)^(\d*)d(\d+)$`)

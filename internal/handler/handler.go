@@ -3,171 +3,130 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/pyrousnet/pyrous-gobot/internal/comms"
-	"github.com/pyrousnet/pyrous-gobot/internal/pubsub"
 	"log"
 	"regexp"
 	"strings"
 
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/comms"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
+	"github.com/pyrousnet/pyrous-gobot/internal/pubsub"
 	"github.com/pyrousnet/pyrous-gobot/internal/settings"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
-
-	"github.com/mattermost/mattermost/server/public/model"
 )
 
 type Handler struct {
 	Cache           cache.Cache
 	Pubsub          pubsub.Pubsub
 	Settings        *settings.Settings
-	Mm              *mmclient.MMClient
+	Adapter         platform.Adapter
 	ResponseChannel chan comms.Response
+	Shutdown        context.CancelFunc
+	Done            <-chan struct{}
 }
 
-func NewHandler(mm *mmclient.MMClient, botCache cache.Cache, botPubSub pubsub.Pubsub) (*Handler, error) {
-	settings, err := settings.NewSettings(mm.SettingsUrl)
-	users.SetupUsers(mm, botCache)
+func NewHandler(ctx context.Context, adapter platform.Adapter, botCache cache.Cache, botPubSub pubsub.Pubsub) (*Handler, error) {
+	commandSettings, err := settings.NewSettings(adapter.SettingsURL())
+	if err != nil {
+		return nil, fmt.Errorf("load command settings: %w", err)
+	}
+	users.SetupUsers(adapter, botCache)
 
 	rb, ok, err := botCache.Get("sys_restarted_by_user")
+	if err != nil {
+		return nil, fmt.Errorf("read restart marker: %w", err)
+	}
 	if ok {
+		var encoded []byte
+		switch value := rb.(type) {
+		case []byte:
+			encoded = value
+		case string:
+			encoded = []byte(value)
+		default:
+			return nil, errors.New("restart marker has an unexpected cache type")
+		}
 		var rm map[string]string
-		json.Unmarshal([]byte(rb.(string)), &rm)
-
-		replyPost := &model.Post{}
-
-		mm.SendMsgToChannel("I'm back, baby!", rm["channel"], replyPost)
-
-		c, _, err := mm.Client.CreateDirectChannel(context.Background(), rm["user"], mm.BotUser.Id)
-		if err != nil {
-			log.Print(err)
+		if err := json.Unmarshal(encoded, &rm); err != nil {
+			return nil, fmt.Errorf("decode restart marker: %w", err)
 		}
 
-		replyPost.ChannelId = c.Id
-		replyPost.Message = "See?  😉"
-
-		_, _, err = mm.Client.CreatePost(context.Background(), replyPost)
-		if err != nil {
+		if err := adapter.Send(context.Background(), platform.Response{ReplyChannelId: rm["channel"], Message: "I'm back, baby!", Type: "post"}); err != nil {
+			log.Print(err)
+		}
+		if err := adapter.Send(context.Background(), platform.Response{UserId: rm["user"], Message: "See?  😉", Type: "dm"}); err != nil {
 			log.Print(err)
 		}
 
 		botCache.Clean("sys_restarted_by_user")
 	}
 	mRH := comms.MessageHandler{
-		Mm:         mm,
+		Adapter:    adapter,
 		ResponseCh: make(chan comms.Response, 50),
 		Cache:      botCache,
 	}
 
 	h := &Handler{
-		Settings:        settings,
-		Mm:              mm,
+		Settings:        commandSettings,
+		Adapter:         adapter,
 		Cache:           botCache,
 		Pubsub:          botPubSub,
 		ResponseChannel: mRH.ResponseCh,
 	}
 
-	mRH.StartMessageHandler()
+	h.Done = mRH.StartMessageHandler(ctx)
 
 	return h, err
 }
 
-func (h *Handler) HandleWebSocketResponse(quit chan bool, event *model.WebSocketEvent) {
-	if event.EventType() == "posted" {
-		post := h.Mm.PostFromJson(strings.NewReader(event.GetData()["post"].(string)))
+func (h *Handler) HandleMessage(ctx context.Context, message platform.Message) error {
+	if message.IsBot {
+		return nil
+	}
+	if message.Channel.ID == h.Adapter.DebugChannel().ID {
+		return h.HandleMsgFromDebuggingChannel(ctx, message)
+	}
 
-		// Ignore bot messages
-		if post.UserId != h.Mm.BotUser.Id {
-			if event.GetBroadcast().ChannelId == h.Mm.DebuggingChannel.Id {
-				h.HandleMsgFromDebuggingChannel(event)
-			} else {
-				var triggerType string
-				commandTrigger := h.Settings.GetCommandTrigger()
-				gameTrigger := h.Settings.GetGameTrigger()
-
-				if commandTrigger != "" && strings.HasPrefix(post.Message, commandTrigger) {
-					triggerType = "command"
-				} else if gameTrigger != "" && strings.HasPrefix(post.Message, gameTrigger) {
-					triggerType = "game"
-				}
-
-				if triggerType == "" {
-					if strings.HasPrefix(post.Message, "!") || strings.HasPrefix(post.Message, "$") {
-						_ = h.SendErrorResponse(post, fmt.Sprintf("Command ignored: configured triggers are command_start=%q game_start=%q.", commandTrigger, gameTrigger))
-						return
-					}
-				}
-
-				h.HandleMsgFromChannel(triggerType, quit, event)
-			}
+	commandTrigger := h.Settings.GetCommandTrigger()
+	gameTrigger := h.Settings.GetGameTrigger()
+	triggerType := ""
+	if commandTrigger != "" && strings.HasPrefix(message.Text, commandTrigger) {
+		triggerType = "command"
+	} else if gameTrigger != "" && strings.HasPrefix(message.Text, gameTrigger) {
+		triggerType = "game"
+	}
+	if triggerType == "" {
+		if strings.HasPrefix(message.Text, "!") || strings.HasPrefix(message.Text, "$") {
+			return h.SendErrorResponse(ctx, message, fmt.Sprintf("Command ignored: configured triggers are command_start=%q game_start=%q.", commandTrigger, gameTrigger))
 		}
 	}
+	return h.HandleMsgFromChannel(ctx, triggerType, message)
 }
 
-func (h *Handler) HandleMsgFromChannel(triggerType string, quit chan bool, event *model.WebSocketEvent) {
+func (h *Handler) HandleMsgFromChannel(ctx context.Context, triggerType string, message platform.Message) error {
 	switch triggerType {
 	case "command":
-		err := h.HandleCommand(quit, event)
-		if err != nil {
-			log.Println(err)
-		}
+		return h.HandleCommand(ctx, message)
 	case "game":
-		err := h.HandleGame(quit, event)
-		if err != nil {
-			log.Println(err)
-		}
+		return h.HandleGame(ctx, message)
 	default:
-		post := h.Mm.PostFromJson(strings.NewReader(event.GetData()["post"].(string)))
-
-		err := users.HandlePost(post, h.Mm, h.Cache)
-		if err != nil {
-			log.Println(err)
-		}
+		return users.HandleMessage(message, h.Cache)
 	}
 }
 
-func (h *Handler) HandleMsgFromDebuggingChannel(event *model.WebSocketEvent) {
+func (h *Handler) HandleMsgFromDebuggingChannel(ctx context.Context, message platform.Message) error {
 	// Lets only reponded to messaged posted events
 	println("responding to debugging channel msg")
-
-	post := h.Mm.PostFromJson(strings.NewReader(event.GetData()["post"].(string)))
-	if post != nil {
-		// if you see any word matching 'alive' then respond
-		if matched, _ := regexp.MatchString(`(?:^|\W)alive(?:$|\W)`, post.Message); matched {
-			h.Mm.SendMsgToDebuggingChannel("Yes I'm running", post.Id)
-			return
-		}
-
-		// if you see any word matching 'up' then respond
-		if matched, _ := regexp.MatchString(`(?:^|\W)up(?:$|\W)`, post.Message); matched {
-			h.Mm.SendMsgToDebuggingChannel("Yes I'm running", post.Id)
-			return
-		}
-
-		// if you see any word matching 'running' then respond
-		if matched, _ := regexp.MatchString(`(?:^|\W)running(?:$|\W)`, post.Message); matched {
-			h.Mm.SendMsgToDebuggingChannel("Yes I'm running", post.Id)
-			return
-		}
-
-		// if you see any word matching 'hello' then respond
-		if matched, _ := regexp.MatchString(`(?:^|\W)hello(?:$|\W)`, post.Message); matched {
-			h.Mm.SendMsgToDebuggingChannel("Yes I'm running", post.Id)
-			return
+	for _, word := range []string{"alive", "up", "running", "hello"} {
+		if matched, _ := regexp.MatchString(`(?:^|\W)`+word+`(?:$|\W)`, message.Text); matched {
+			return h.Adapter.Send(ctx, platform.Response{ReplyChannelId: message.Channel.ID, ReplyToID: message.ID, Message: "Yes I'm running", Type: "post"})
 		}
 	}
-
-	h.Mm.SendMsgToDebuggingChannel("I did not understand you!", post.Id)
+	return h.Adapter.Send(ctx, platform.Response{ReplyChannelId: message.Channel.ID, ReplyToID: message.ID, Message: "I did not understand you!", Type: "post"})
 }
 
-func (h *Handler) SendErrorResponse(post *model.Post, message string) error {
-	c, _, _ := h.Mm.Client.CreateDirectChannel(context.Background(), post.UserId, h.Mm.BotUser.Id)
-	replyPost := &model.Post{}
-	replyPost.ChannelId = c.Id
-	replyPost.Message = message
-
-	_, _, err := h.Mm.Client.CreatePost(context.Background(), replyPost)
-
-	return err
+func (h *Handler) SendErrorResponse(ctx context.Context, message platform.Message, text string) error {
+	return h.Adapter.Send(ctx, platform.Response{UserId: message.User.ID, Message: text, Type: "dm"})
 }

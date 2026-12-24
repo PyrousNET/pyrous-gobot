@@ -13,7 +13,7 @@ import (
 func (bc BotCommand) Insult(event BotCommand) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         u.Id,
 		Type:           "post",
 	}
@@ -35,7 +35,7 @@ func (bc BotCommand) Insult(event BotCommand) error {
 		rand := rand.New(rand.NewSource(time.Now().UnixNano()))
 		index = rand.Intn(arraySize)
 		response.Message = fmt.Sprintf(`%s`, insults[index])
-		response.Message = strings.Replace(response.Message, "{nick}", event.mm.BotUser.Username, -1)
+		response.Message = strings.Replace(response.Message, "{nick}", event.adapter.BotUser().Username, -1)
 		response.Message = strings.Replace(response.Message, "{0}", event.body, -1)
 	} else {
 		response.Type = "dm"

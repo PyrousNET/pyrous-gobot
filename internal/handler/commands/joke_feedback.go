@@ -58,7 +58,7 @@ func (bc BotCommand) Jokefeedback(event BotCommand) error {
 		postJokeFeedbackResponse(event, "I couldn't find your account to save that rating.")
 		return nil
 	}
-	key := pendingJokeFeedbackKey(event.ReplyChannel.Id)
+	key := pendingJokeFeedbackKey(event.ReplyChannel.ID)
 	value, ok, err := event.cache.Get(key)
 	if err != nil || !ok {
 		postJokeFeedbackResponse(event, "I couldn't find a recent joke in this channel to rate.")
@@ -77,7 +77,7 @@ func (bc BotCommand) Jokefeedback(event BotCommand) error {
 
 	jokeFeedbackMu.Lock()
 	defer jokeFeedbackMu.Unlock()
-	ratedKey := jokeFeedbackRatedKey(event.ReplyChannel.Id, pending.ID, user.Id)
+	ratedKey := jokeFeedbackRatedKey(event.ReplyChannel.ID, pending.ID, user.Id)
 	if _, alreadyRated, err := event.cache.Get(ratedKey); err != nil {
 		postJokeFeedbackResponse(event, "I couldn't check whether you've already rated this joke. Please try again.")
 		return nil
@@ -203,7 +203,7 @@ func postJokeFeedbackResponse(event BotCommand, message string) {
 		user, _, _ = users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	}
 	event.ResponseChannel <- comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		UserId:         user.Id,
 		Type:           "post",
 		Message:        message,

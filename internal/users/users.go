@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 )
 
 const KeyPrefix = "user-"
@@ -23,39 +22,35 @@ type (
 	}
 )
 
-func SetupUsers(mm *mmclient.MMClient, c cache.Cache) error {
-	userIds, r, err := mm.Client.GetKnownUsers(context.Background())
-	if r.StatusCode == 200 {
-		for _, u := range userIds {
-			user, _, _ := mm.Client.GetUser(context.Background(), u, "")
-			key := KeyPrefix + user.Username
-			newUser := User{
-				Id:        u,
-				Name:      user.Username,
-				Message:   "",
-				SyndFeed:  "",
-				FeedCount: 0,
-			}
-			u, _ := json.Marshal(newUser)
-			c.Put(key, u)
-		}
+func SetupUsers(adapter platform.Adapter, c cache.Cache) error {
+	chatUsers, err := adapter.ListUsers(context.Background())
+	if err != nil {
+		return err
 	}
-	return err
+	for _, user := range chatUsers {
+		newUser := User{Id: user.ID, Name: user.Username}
+		encoded, _ := json.Marshal(newUser)
+		c.Put(KeyPrefix+user.Username, encoded)
+	}
+	return nil
 }
 
-func HandlePost(post *model.Post, mm *mmclient.MMClient, c cache.Cache) error {
-	user, _, err := mm.Client.GetUser(context.Background(), post.UserId, "")
-	key := KeyPrefix + user.Username
-	persisted, ok, _ := GetUser(user.Username, c)
+func HandleMessage(message platform.Message, c cache.Cache) error {
+	username := message.User.Username
+	if username == "" {
+		return nil
+	}
+	key := KeyPrefix + username
+	persisted, ok, _ := GetUser(username, c)
 
 	if ok {
-		persisted.Message = post.Message
+		persisted.Message = message.Text
 
 		ub, _ := json.Marshal(persisted)
 		c.Put(key, ub)
 	}
 
-	return err
+	return nil
 }
 
 func GetUser(username string, c cache.Cache) (User, bool, error) {

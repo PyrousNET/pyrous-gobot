@@ -1,5 +1,13 @@
 # Mattermost Bot Sample
 
+## Chat platform adapters
+
+The command and game handlers use shared message, channel, user, and response types from `internal/platform`. Platform API models and connection handling live under `internal/adapters/<platform>`.
+
+An adapter implements the `platform.Adapter` contract for connection lifecycle, inbound message delivery, reply sending, and platform services. The adapter registry can run multiple adapters in one process; each adapter gets a handler and a scoped cache so users and game state remain separate. Register additional adapters in the composition root in `main.go`.
+
+The current composition registers Mattermost. Adding another platform still requires its adapter implementation and configuration; this structure lets that work stay within the adapter package and registration instead of spreading platform API types through commands and games.
+
 ## Overview
 
 This sample Bot shows how to use the Mattermost [Go driver](https://github.com/mattermost/mattermost-server/blob/master/model/client4.go) to interact with a Mattermost server, listen to events and respond to messages. Documentation for the Go driver can be found [here](https://godoc.org/github.com/mattermost/mattermost-server/model#Client).

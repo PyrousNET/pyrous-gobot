@@ -2,39 +2,35 @@ package handler
 
 import (
 	"context"
-	"github.com/mattermost/mattermost/server/public/model"
-	"github.com/pyrousnet/pyrous-gobot/internal/handler/commands"
 	"log"
-	"strings"
+
+	"github.com/pyrousnet/pyrous-gobot/internal/handler/commands"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 )
 
-func (h *Handler) HandleCommand(quit chan bool, event *model.WebSocketEvent) error {
-	cmds := commands.NewCommands(h.Settings, h.Mm, h.Cache, h.Pubsub)
-	channelId := event.GetBroadcast().ChannelId
-	post := h.Mm.PostFromJson(strings.NewReader(event.GetData()["post"].(string)))
-	sender := event.GetData()["sender_name"].(string)
-	if channelId == "" {
-		channelId = post.ChannelId
+func (h *Handler) HandleCommand(ctx context.Context, message platform.Message) error {
+	cmds := commands.NewCommands(h.Settings, h.Adapter, h.Cache, h.Pubsub)
+	sender := message.User.Username
+	if sender == "" {
+		sender = message.User.ID
 	}
-
-	bc, err := cmds.NewBotCommand(post.Message, sender)
+	bc, err := cmds.NewBotCommand(message.Text, sender)
 	if err != nil {
-		return h.SendErrorResponse(post, err.Error())
+		return h.SendErrorResponse(ctx, message, err.Error())
 	}
 	bc.ResponseChannel = h.ResponseChannel
-	if bc.ReplyChannel == nil || bc.ReplyChannel.Id == "" {
-		bc.ReplyChannel, _, err = h.Mm.Client.GetChannel(context.Background(), channelId, "")
-		if err != nil {
-			return h.SendErrorResponse(post, err.Error())
+	if bc.ReplyChannel == nil || bc.ReplyChannel.ID == "" {
+		channel, resolveErr := h.Adapter.ResolveChannel(ctx, message.Channel.ID)
+		if resolveErr != nil {
+			return h.SendErrorResponse(ctx, message, resolveErr.Error())
 		}
+		bc.ReplyChannel = &channel
 	}
-	bc.Quit = quit
+	bc.Shutdown = h.Shutdown
 
-	err = cmds.CallCommand(bc)
-	if err != nil {
-		log.Printf("Error Executing command: %v", err)
-		return h.SendErrorResponse(post, err.Error())
+	if err := cmds.CallCommand(bc); err != nil {
+		log.Printf("Error executing command: %v", err)
+		return h.SendErrorResponse(ctx, message, err.Error())
 	}
-
-	return err
+	return nil
 }

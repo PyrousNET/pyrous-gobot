@@ -19,7 +19,7 @@ func (h BotCommandHelp) Say(request BotCommand) (response HelpResponse) {
 func (bc BotCommand) Say(event BotCommand) error {
 	u, _, _ := users.GetUser(strings.TrimLeft(event.sender, "@"), event.cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		Message:        fmt.Sprintf(`/echo "%s" 1`, event.body),
 		Type:           "command",
 		UserId:         u.Id,

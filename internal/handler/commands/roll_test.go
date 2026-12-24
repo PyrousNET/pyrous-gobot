@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 )
 
 func TestBotCommand_Roll(t *testing.T) {
@@ -62,7 +62,7 @@ func TestBotCommand_Roll(t *testing.T) {
 			event := BotCommand{
 				body:            tt.body,
 				sender:          "@roller",
-				ReplyChannel:    &model.Channel{Id: "test"},
+				ReplyChannel:    &platform.Channel{ID: "test"},
 				ResponseChannel: responseCh,
 				cache:           &cache.MockCache{},
 			}

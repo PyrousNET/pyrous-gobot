@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/olebedev/when"
@@ -50,7 +51,6 @@ func (bc BotCommand) Remindme(event BotCommand) error {
 		Message:        fmt.Sprintf(notify, pr.What, whenStr),
 		Type:           "dm",
 		UserId:         u.Id,
-		Quit:           nil,
 	}
 	event.ResponseChannel <- r
 	return nil
@@ -89,7 +89,7 @@ func parseReminder(input string) (Reminder, time.Time) {
 	}, when
 }
 
-func Scheduler(bc BotCommand) error {
+func Scheduler(ctx context.Context, bc BotCommand) error {
 	// Subscribe to the reminders channel
 	pubsub := bc.pubsub.Subscribe("reminders")
 	defer pubsub.Close()
@@ -103,14 +103,20 @@ func Scheduler(bc BotCommand) error {
 	for {
 		var reminder Reminder
 		// Wait for a message on the channel
-		msg, ok := <-channel
-		if !ok {
-			fmt.Println("Message channel closed")
-			break
+		var payload string
+		select {
+		case <-ctx.Done():
+			return nil
+		case incoming, ok := <-channel:
+			if !ok {
+				fmt.Println("Message channel closed")
+				return nil
+			}
+			payload = incoming.Payload
 		}
 
 		// Convert the message payload to a timestamp
-		timestamp, err := utils.ConvertTimestamp(msg.Payload)
+		timestamp, err := utils.ConvertTimestamp(payload)
 		if err != nil {
 			fmt.Println("Error parsing timestamp:", err)
 			continue
@@ -119,7 +125,7 @@ func Scheduler(bc BotCommand) error {
 		// Check if the reminder is due
 		if time.Now().Unix() >= timestamp {
 			// Unmarshal reminder from payload
-			reminder, err = bc.GetReminder(msg.Payload)
+			reminder, err = bc.GetReminder(payload)
 			if err != nil {
 				fmt.Println("Error parsing reminder:", err)
 				continue
@@ -132,7 +138,7 @@ func Scheduler(bc BotCommand) error {
 			}
 
 			// Delete the reminder from Redis
-			_, err = bc.pubsub.Del(msg.Payload).Result()
+			_, err = bc.pubsub.Del(payload).Result()
 			if err != nil {
 				fmt.Println("Error deleting reminder:", err)
 				continue
@@ -143,7 +149,13 @@ func Scheduler(bc BotCommand) error {
 		}
 
 		// Add a delay before the next iteration
-		time.Sleep(1 * time.Second)
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
 	}
 	return nil
 }
@@ -179,7 +191,6 @@ func sendReminder(reminder Reminder, bc BotCommand) error {
 			Message:        reminder.What,
 			Type:           "dm",
 			UserId:         u.Id,
-			Quit:           nil,
 		}
 
 		bc.ResponseChannel <- r

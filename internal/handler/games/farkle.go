@@ -48,17 +48,17 @@ func (bg BotGame) Farkle(event BotGame) error {
 	}
 
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		Type:           "command",
 		UserId:         player.Id,
 	}
 
-	game, ok, err := loadFarkle(event.ReplyChannel.Id, event.Cache)
+	game, ok, err := loadFarkle(event.ReplyChannel.ID, event.Cache)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		game = newFarkleGame(event.ReplyChannel.Id, player)
+		game = newFarkleGame(event.ReplyChannel.ID, player)
 		saveFarkle(game, event.Cache)
 		response.Message = fmt.Sprintf("/echo %s started a Farkle lobby. Use `$farkle start` when ready. Players: %s", player.Name, formatPlayerNames(game.Players))
 		event.ResponseChannel <- response
@@ -102,7 +102,7 @@ func (bg BotGame) Farkle(event BotGame) error {
 			saveFarkle(game, event.Cache)
 			if endMsg != "" {
 				response.Message = fmt.Sprintf("%s\n%s", msg, endMsg)
-				clearFarkle(event.ReplyChannel.Id, event.Cache)
+				clearFarkle(event.ReplyChannel.ID, event.Cache)
 			} else {
 				response.Message = msg
 			}
@@ -124,13 +124,13 @@ func (bg BotGame) Farkle(event BotGame) error {
 			if endMsg != "" {
 				response.Message = fmt.Sprintf("%s\n%s", msg, endMsg)
 				// Game ended; clear state.
-				clearFarkle(event.ReplyChannel.Id, event.Cache)
+				clearFarkle(event.ReplyChannel.ID, event.Cache)
 			} else {
 				response.Message = msg
 			}
 		}
 	case "quit", "leave", "end":
-		clearFarkle(event.ReplyChannel.Id, event.Cache)
+		clearFarkle(event.ReplyChannel.ID, event.Cache)
 		response.Message = "/echo Farkle game cleared."
 		return nil
 	case "addbot":
@@ -478,7 +478,7 @@ func runBotTurns(game *FarkleGame, event BotGame) {
 				return
 			}
 			event.ResponseChannel <- comms.Response{
-				ReplyChannelId: event.ReplyChannel.Id,
+				ReplyChannelId: event.ReplyChannel.ID,
 				Type:           "command",
 				Message:        "/echo " + strings.Join(lines, "\n"),
 			}
@@ -498,7 +498,7 @@ func runBotTurns(game *FarkleGame, event BotGame) {
 			if endMsg != "" {
 				appendLine(endMsg)
 				send()
-				clearFarkle(event.ReplyChannel.Id, event.Cache)
+				clearFarkle(event.ReplyChannel.ID, event.Cache)
 				return
 			}
 
@@ -525,7 +525,7 @@ func runBotTurns(game *FarkleGame, event BotGame) {
 				if endMsg != "" {
 					appendLine(endMsg)
 					send()
-					clearFarkle(event.ReplyChannel.Id, event.Cache)
+					clearFarkle(event.ReplyChannel.ID, event.Cache)
 					return
 				}
 				send()

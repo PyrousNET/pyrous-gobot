@@ -3,9 +3,9 @@ package games
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	"github.com/pyrousnet/pyrous-gobot/internal/handler/games/wavinghands"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
 	"reflect"
 	"strings"
@@ -95,9 +95,8 @@ func Test_handleEmptyBody(t *testing.T) {
 					body:            "",
 					sender:          "@tester",
 					target:          "",
-					mm:              nil,
 					settings:        nil,
-					ReplyChannel:    &model.Channel{Id: "test"},
+					ReplyChannel:    &platform.Channel{ID: "test"},
 					ResponseChannel: channel,
 					method:          Method{},
 					Cache:           &MCache{},
@@ -113,9 +112,8 @@ func Test_handleEmptyBody(t *testing.T) {
 					body:            "",
 					sender:          "test",
 					target:          "",
-					mm:              nil,
 					settings:        nil,
-					ReplyChannel:    &model.Channel{Id: "test"},
+					ReplyChannel:    &platform.Channel{ID: "test"},
 					ResponseChannel: channel,
 					method:          Method{},
 					Cache:           &MCache{},
@@ -127,24 +125,17 @@ func Test_handleEmptyBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			result := make(chan bool, 1)
+			go func() { result <- handleEmptyBody(&tt.args.event) }()
 			var gotMessage comms.Response
-			go func() {
-				for {
-					// read from the response channel
-					gotMessage = <-tt.args.event.ResponseChannel
-					if gotMessage != (comms.Response{}) {
-						return
-					}
-				}
-			}()
-			time.Sleep(1 * time.Second)
-
-			hasErr := handleEmptyBody(&tt.args.event)
+			select {
+			case gotMessage = <-tt.args.event.ResponseChannel:
+			case <-time.After(time.Second):
+				t.Fatal("timed out waiting for response")
+			}
+			hasErr := <-result
 			if !reflect.DeepEqual(hasErr, tt.want) {
 				t.Errorf("handleEmptyBody() got = %v, want %v", hasErr, tt.want)
-			}
-			for gotMessage == (comms.Response{}) {
-				time.Sleep(1 * time.Second)
 			}
 			// read from the response channel
 			if gotMessage.Message != tt.wantMessage {
@@ -156,7 +147,7 @@ func Test_handleEmptyBody(t *testing.T) {
 
 func Test_StartWavingHands_TeamSize(t *testing.T) {
 	cache := &MCache{}
-	channel := &model.Channel{Id: "test-channel"}
+	channel := &platform.Channel{ID: "test-channel"}
 
 	// Set up a game with exactly the minimum number of players (2)
 	players := []wavinghands.Wizard{
@@ -164,7 +155,7 @@ func Test_StartWavingHands_TeamSize(t *testing.T) {
 		{Name: "player2", Living: wavinghands.Living{HitPoints: 15}},
 	}
 	gameData := WHGameData{State: "starting", Players: players, Round: 0}
-	SetChannelGame(channel.Id, gameData, cache)
+	SetChannelGame(channel.ID, gameData, cache)
 
 	event := &BotGame{
 		sender:       "@player1",
@@ -354,7 +345,7 @@ func TestFullGameSimulation_FingerOfDeath(t *testing.T) {
 	storeTestUser(cache, "player1")
 	storeTestUser(cache, "player2")
 
-	channel := &model.Channel{Id: "chan-1", Name: "duel-room"}
+	channel := &platform.Channel{ID: "chan-1", Name: "duel-room"}
 	responseChan := make(chan comms.Response, 400)
 
 	join := func(sender string) {
@@ -372,7 +363,7 @@ func TestFullGameSimulation_FingerOfDeath(t *testing.T) {
 	join("player1")
 	join("player2")
 
-	gameKey := wavinghands.PREFIX + channel.Id
+	gameKey := wavinghands.PREFIX + channel.ID
 	if _, ok := cache.data[gameKey]; !ok {
 		t.Fatalf("game state missing after players joined")
 	}
@@ -388,7 +379,7 @@ func TestFullGameSimulation_FingerOfDeath(t *testing.T) {
 		t.Fatalf("start should succeed, got error: %v", err)
 	}
 	collectResponses(responseChan)
-	if gState, err := GetChannelGame(channel.Id, cache); err != nil {
+	if gState, err := GetChannelGame(channel.ID, cache); err != nil {
 		t.Fatalf("expected game data after start: %v", err)
 	} else if len(gState.Players) != 2 {
 		t.Fatalf("expected 2 players after start, got %d", len(gState.Players))
@@ -443,7 +434,7 @@ func TestFullGameSimulation_FingerOfDeath(t *testing.T) {
 		t.Fatalf("expected winner announcement for player1, got %q (responses: %+v)", winnerMsg, responses)
 	}
 
-	if _, err := GetChannelGame(channel.Id, cache); err == nil {
+	if _, err := GetChannelGame(channel.ID, cache); err == nil {
 		t.Fatalf("expected game state to be cleared after victory")
 	}
 }
@@ -469,11 +460,11 @@ func TestMonsterAttackDealsDamage(t *testing.T) {
 				},
 			},
 		},
-		Channel: &model.Channel{Id: "chan"},
+		Channel: &platform.Channel{ID: "chan"},
 	}
 	respChan := make(chan comms.Response, 10)
 	event := &BotGame{ResponseChannel: respChan, ReplyChannel: g.Channel}
-	response := comms.Response{ReplyChannelId: g.Channel.Id}
+	response := comms.Response{ReplyChannelId: g.Channel.ID}
 
 	resolveMonsterAttacks(&g, event, response)
 
@@ -503,12 +494,12 @@ func TestMonsterAttackBlockedByShield(t *testing.T) {
 				},
 			},
 		},
-		Channel: &model.Channel{Id: "chan"},
+		Channel: &platform.Channel{ID: "chan"},
 	}
 
 	respChan := make(chan comms.Response, 10)
 	event := &BotGame{ResponseChannel: respChan, ReplyChannel: g.Channel}
-	response := comms.Response{ReplyChannelId: g.Channel.Id}
+	response := comms.Response{ReplyChannelId: g.Channel.ID}
 
 	resolveMonsterAttacks(&g, event, response)
 
@@ -525,7 +516,7 @@ func TestMagicMirrorReflectsTarget(t *testing.T) {
 				{Name: "target", Living: wavinghands.Living{Selector: "target"}},
 			},
 		},
-		Channel: &model.Channel{Id: "chan"},
+		Channel: &platform.Channel{ID: "chan"},
 	}
 	wavinghands.AddWard(&g.gData.Players[1].Living, "magic-mirror")
 	ctx := spellContext{
@@ -537,7 +528,7 @@ func TestMagicMirrorReflectsTarget(t *testing.T) {
 		ResponseChannel: make(chan comms.Response, 4),
 		ReplyChannel:    g.Channel,
 	}
-	response := comms.Response{ReplyChannelId: g.Channel.Id}
+	response := comms.Response{ReplyChannelId: g.Channel.ID}
 
 	reflected := spellTargetWithMirror("Missile", ctx, ctx.target, response, event)
 	if reflected != &g.gData.Players[0].Living {
@@ -559,7 +550,7 @@ func TestDispelMagicClearsWards(t *testing.T) {
 				},
 			},
 		},
-		Channel: &model.Channel{Id: "chan"},
+		Channel: &platform.Channel{ID: "chan"},
 	}
 	g.gData.Players[0].Right.Set("cdpw")
 	contexts := []spellContext{
@@ -570,7 +561,7 @@ func TestDispelMagicClearsWards(t *testing.T) {
 		ResponseChannel: make(chan comms.Response, 4),
 		ReplyChannel:    g.Channel,
 	}
-	response := comms.Response{ReplyChannelId: g.Channel.Id}
+	response := comms.Response{ReplyChannelId: g.Channel.ID}
 
 	triggered := resolveDispelMagic(&g, contexts, event, response)
 	if !triggered {
@@ -607,7 +598,7 @@ func TestMonsterSummoningFlow(t *testing.T) {
 	cache := &MCache{}
 	storeTestUser(cache, "player1")
 	storeTestUser(cache, "player2")
-	channel := &model.Channel{Id: "chan-2", Name: "arena"}
+	channel := &platform.Channel{ID: "chan-2", Name: "arena"}
 	respChan := make(chan comms.Response, 200)
 	join := func(sender string) {
 		event := BotGame{
@@ -664,7 +655,7 @@ func TestMonsterSummoningFlow(t *testing.T) {
 	if !found {
 		t.Fatalf("expected goblin summon, responses: %+v", responses)
 	}
-	g, err := GetChannelGame(channel.Id, cache)
+	g, err := GetChannelGame(channel.ID, cache)
 	if err != nil {
 		t.Fatalf("expected game state: %v", err)
 	}

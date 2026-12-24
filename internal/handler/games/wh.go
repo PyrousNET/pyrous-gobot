@@ -1,13 +1,14 @@
 package games
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/comms"
 	"github.com/pyrousnet/pyrous-gobot/internal/handler/games/wavinghands"
 	"github.com/pyrousnet/pyrous-gobot/internal/handler/games/wavinghands/spells"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 	"github.com/pyrousnet/pyrous-gobot/internal/users"
 	"golang.org/x/exp/slices"
 	"reflect"
@@ -22,7 +23,7 @@ type (
 	}
 	Game struct {
 		gData   WHGameData
-		Channel *model.Channel
+		Channel *platform.Channel
 	}
 	spellContext struct {
 		caster      *wavinghands.Wizard
@@ -32,7 +33,7 @@ type (
 )
 
 func NewWavingHands(event *BotGame) (Game, error) {
-	wHGameData, err := GetChannelGame(event.ReplyChannel.Id, event.Cache)
+	wHGameData, err := GetChannelGame(event.ReplyChannel.ID, event.Cache)
 	name := strings.TrimLeft(event.sender, "@")
 	if name == "" {
 		return Game{}, fmt.Errorf("player is missing a name")
@@ -53,7 +54,7 @@ func NewWavingHands(event *BotGame) (Game, error) {
 		}
 		wizards := append(wHGameData.Players, w)
 		g := Game{gData: WHGameData{State: "starting", Players: wizards, Round: 0}, Channel: event.ReplyChannel}
-		SetChannelGame(event.ReplyChannel.Id, g.gData, event.Cache)
+		SetChannelGame(event.ReplyChannel.ID, g.gData, event.Cache)
 		return g, nil
 	} else {
 		g := Game{gData: wHGameData}
@@ -75,7 +76,7 @@ func NewWavingHands(event *BotGame) (Game, error) {
 				}
 				wizards := append(wHGameData.Players, w)
 				g = Game{gData: WHGameData{State: "starting", Players: wizards, Round: 0}, Channel: event.ReplyChannel}
-				SetChannelGame(event.ReplyChannel.Id, g.gData, event.Cache)
+				SetChannelGame(event.ReplyChannel.ID, g.gData, event.Cache)
 			} else {
 				g = Game{gData: WHGameData{State: "starting", Players: wizards, Round: 0}, Channel: event.ReplyChannel}
 				return g, fmt.Errorf("you're already in the game in %s channel", event.ReplyChannel.Name)
@@ -90,7 +91,7 @@ func NewWavingHands(event *BotGame) (Game, error) {
 }
 
 func StartWavingHands(event *BotGame) (Game, error) {
-	wHGameData, err := GetChannelGame(event.ReplyChannel.Id, event.Cache)
+	wHGameData, err := GetChannelGame(event.ReplyChannel.ID, event.Cache)
 	g := Game{gData: wHGameData, Channel: event.ReplyChannel}
 	name := strings.TrimLeft(event.sender, "@")
 	inGame := false
@@ -110,7 +111,7 @@ func StartWavingHands(event *BotGame) (Game, error) {
 		} else if len(g.gData.Players) < wavinghands.GetMinTeams() {
 			return Game{}, fmt.Errorf("not enough players to start the game")
 		}
-		SetChannelGame(event.ReplyChannel.Id, g.gData, event.Cache)
+		SetChannelGame(event.ReplyChannel.ID, g.gData, event.Cache)
 	default:
 		return Game{}, fmt.Errorf("cannot start game at this time")
 	}
@@ -160,10 +161,9 @@ func GetChannelGame(channelId string, c cache.Cache) (WHGameData, error) {
 func (bg BotGame) Wh(event *BotGame) error {
 	player, _, err := users.GetUser(strings.TrimLeft(event.sender, "@"), event.Cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		Type:           "command",
 		UserId:         player.Id,
-		Quit:           nil,
 	}
 
 	if event.body == "" {
@@ -185,10 +185,9 @@ func (bg BotGame) Wh(event *BotGame) error {
 func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 	player, _, err := users.GetUser(strings.TrimLeft(event.sender, "@"), event.Cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		Type:           "command",
 		UserId:         player.Id,
-		Quit:           nil,
 	}
 	parts := strings.Split(event.body, " ")
 	directive := parts[0]
@@ -209,7 +208,7 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 		event.ResponseChannel <- response
 		return nil, true
 	case "status":
-		g, err := GetChannelGame(event.ReplyChannel.Id, event.Cache)
+		g, err := GetChannelGame(event.ReplyChannel.ID, event.Cache)
 		if err != nil {
 			response.Type = "dm"
 			response.Message = "No active game in this channel."
@@ -263,7 +262,7 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 		event.ResponseChannel <- response
 	default:
 		var channelName, rGesture, lGesture, target string
-		var channel *model.Channel
+		var channel *platform.Channel
 		var wHGameData WHGameData
 		name := strings.TrimLeft(event.sender, "@")
 		if err != nil {
@@ -271,15 +270,15 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 		}
 		fmt.Sscanf(event.body, "%s %s %s %s", &channelName, &rGesture, &lGesture, &target)
 		switch {
-		case event.mm == nil && event.ReplyChannel != nil:
+		case event.adapter == nil && event.ReplyChannel != nil:
 			channel = event.ReplyChannel
 		case channelName != "":
-			if event.mm != nil {
-				c, err := event.mm.GetChannelByName(channelName)
+			if event.adapter != nil {
+				c, err := event.adapter.ResolveChannel(context.Background(), channelName)
 				if err != nil {
 					return err, true
 				}
-				channel = c
+				channel = &c
 			} else {
 				return fmt.Errorf("unable to resolve channel %s", channelName), true
 			}
@@ -289,8 +288,8 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 			return fmt.Errorf("no channel name included"), true
 		}
 
-		response.ReplyChannelId = channel.Id
-		wHGameData, err = GetChannelGame(channel.Id, event.Cache)
+		response.ReplyChannelId = channel.ID
+		wHGameData, err = GetChannelGame(channel.ID, event.Cache)
 		if err != nil {
 			return fmt.Errorf("game state: %w", err), true
 		}
@@ -325,7 +324,7 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 					continue
 				}
 				dm := comms.Response{
-					ReplyChannelId: event.ReplyChannel.Id,
+					ReplyChannelId: event.ReplyChannel.ID,
 					Type:           "dm",
 					UserId:         currentUser.Id,
 					Message:        fmt.Sprintf("/echo %s", note),
@@ -344,7 +343,7 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 
 			if len(p.Monsters) > 0 && p.GetTarget() == "" && currentUser.Id != "" {
 				dm := comms.Response{
-					ReplyChannelId: event.ReplyChannel.Id,
+					ReplyChannelId: event.ReplyChannel.ID,
 					Type:           "dm",
 					UserId:         currentUser.Id,
 					Message:        "/echo You have active monsters. Include a target at the end of your command (e.g., `wh channel f p enemy`).",
@@ -417,9 +416,9 @@ func handleGameWithDirective(event *BotGame, err error) (error, bool) {
 			response.Message = fmt.Sprintf("%s has won the game of waving hands.", winner.Name)
 			event.ResponseChannel <- response
 
-			ClearGame(g.Channel.Id, event.Cache)
+			ClearGame(g.Channel.ID, event.Cache)
 		} else {
-			SetChannelGame(g.Channel.Id, g.gData, event.Cache)
+			SetChannelGame(g.Channel.ID, g.gData, event.Cache)
 		}
 	}
 	return nil, true
@@ -516,10 +515,9 @@ func convertGesture(gesture string) string {
 func handleEmptyBody(event *BotGame) bool {
 	player, _, err := users.GetUser(strings.TrimLeft(event.sender, "@"), event.Cache)
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 		Type:           "command",
 		UserId:         player.Id,
-		Quit:           nil,
 	}
 	if player.Name == "" {
 		response.Message = "/echo You must have a name to play Waving Hands.\n"

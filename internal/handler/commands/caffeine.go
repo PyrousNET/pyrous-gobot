@@ -8,7 +8,7 @@ import (
 
 func (c BotCommand) Caffeine(event BotCommand) error {
 	response := comms.Response{
-		ReplyChannelId: event.ReplyChannel.Id,
+		ReplyChannelId: event.ReplyChannel.ID,
 	}
 	response.Type = "command"
 

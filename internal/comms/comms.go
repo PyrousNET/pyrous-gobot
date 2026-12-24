@@ -5,66 +5,80 @@ import (
 	"encoding/json"
 	"fmt"
 	stdlog "log"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/opentracing/opentracing-go/log"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
-	"github.com/pyrousnet/pyrous-gobot/internal/mmclient"
+	"github.com/pyrousnet/pyrous-gobot/internal/platform"
 )
 
-type Response struct {
-	ReplyChannelId string
-	Message        string
-	Type           string
-	UserId         string
-	Quit           chan bool
-	Seq            uint64
-}
+// Response is the transport-neutral reply requested by command and game logic.
+type Response = platform.Response
 
 type MessageHandler struct {
 	ResponseCh chan Response
-	Mm         *mmclient.MMClient
+	Adapter    platform.Adapter
 	Cache      cache.Cache
-	ctx        context.Context
 
 	seqMu    sync.Mutex
 	expected map[string]uint64
 	pending  map[string]map[uint64]*Response
 	nextSeq  map[string]uint64
 
-	// sendOverride is used in tests to bypass Mattermost calls.
+	dispatchMu    sync.Mutex
+	channelQueues map[string]*responseQueue
+	sendSlots     chan struct{}
+	workers       sync.WaitGroup
+
+	// sendOverride is used in tests to bypass adapter calls.
 	sendOverride func(*Response)
 }
 
-func (h *MessageHandler) StartMessageHandler() {
-	h.ctx = context.Background()
+type responseQueue struct {
+	items []*Response
+	wake  chan struct{}
+}
+
+func (h *MessageHandler) StartMessageHandler(ctx context.Context) <-chan struct{} {
 	h.expected = make(map[string]uint64)
 	h.pending = make(map[string]map[uint64]*Response)
 	h.nextSeq = make(map[string]uint64)
+	h.channelQueues = make(map[string]*responseQueue)
+	h.sendSlots = make(chan struct{}, 16)
+	done := make(chan struct{})
 	go func() {
-		for r := range h.ResponseCh {
-			func(resp Response) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						stdlog.Printf("message handler panic: %v", rec)
-					}
-				}()
-				// Preserve order per channel by sequencing and dispatching in order.
-				h.enqueueAndSend(&resp)
-			}(r)
+		defer func() {
+			h.workers.Wait()
+			close(done)
+		}()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case r, ok := <-h.ResponseCh:
+				if !ok {
+					return
+				}
+				func(resp Response) {
+					defer func() {
+						if rec := recover(); rec != nil {
+							stdlog.Printf("message handler panic: %v", rec)
+						}
+					}()
+					h.enqueueAndSend(ctx, &resp)
+				}(r)
+			}
 		}
 	}()
+	return done
 }
 
-// enqueueAndSend sequences messages per channel and sends them in-order.
-func (h *MessageHandler) enqueueAndSend(r *Response) {
+// enqueueAndSend sequences messages per channel and dispatches them in order.
+func (h *MessageHandler) enqueueAndSend(ctx context.Context, r *Response) {
 	ch := r.ReplyChannelId
 
 	h.seqMu.Lock()
-	// Assign sequence if missing, per channel to avoid cross-channel blocking.
 	if r.Seq == 0 {
 		if h.nextSeq == nil {
 			h.nextSeq = make(map[string]uint64)
@@ -80,8 +94,8 @@ func (h *MessageHandler) enqueueAndSend(r *Response) {
 		h.expected[ch] = 1
 	}
 
-	// Send any ready messages in order.
 	next := h.expected[ch]
+	ready := make([]*Response, 0, 1)
 	for {
 		resp, ok := h.pending[ch][next]
 		if !ok {
@@ -89,122 +103,124 @@ func (h *MessageHandler) enqueueAndSend(r *Response) {
 		}
 		delete(h.pending[ch], next)
 		h.expected[ch] = next + 1
-		h.seqMu.Unlock()
-		h.SendMessage(resp)
-		h.seqMu.Lock()
-		next = h.expected[ch]
+		ready = append(ready, resp)
+		next++
 	}
 	h.seqMu.Unlock()
+	for _, response := range ready {
+		h.dispatch(ctx, response)
+	}
 }
 
-func (h *MessageHandler) SendMessage(r *Response) {
+func (h *MessageHandler) dispatch(ctx context.Context, response *Response) {
+	channel := response.ReplyChannelId
+	h.dispatchMu.Lock()
+	if h.channelQueues == nil {
+		h.channelQueues = make(map[string]*responseQueue)
+	}
+	queue, exists := h.channelQueues[channel]
+	if !exists {
+		queue = &responseQueue{wake: make(chan struct{}, 1)}
+		h.channelQueues[channel] = queue
+		h.workers.Add(1)
+		go h.dispatchChannel(ctx, queue)
+	}
+	queue.items = append(queue.items, response)
+	h.dispatchMu.Unlock()
+	select {
+	case queue.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (h *MessageHandler) dispatchChannel(ctx context.Context, queue *responseQueue) {
+	defer h.workers.Done()
+	for {
+		h.dispatchMu.Lock()
+		var response *Response
+		if len(queue.items) > 0 {
+			response = queue.items[0]
+			queue.items[0] = nil
+			queue.items = queue.items[1:]
+		}
+		h.dispatchMu.Unlock()
+		if response == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-queue.wake:
+				continue
+			}
+		}
+		select {
+		case h.sendSlots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		func() {
+			defer func() { <-h.sendSlots }()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					stdlog.Printf("message send panic: %v", recovered)
+				}
+			}()
+			h.SendMessage(ctx, response)
+		}()
+	}
+}
+
+func (h *MessageHandler) SendMessage(ctx context.Context, r *Response) {
 	if h.sendOverride != nil {
 		h.sendOverride(r)
 		return
 	}
+	if r.Message == "" {
+		return
+	}
 
 	start := time.Now()
-	post := &model.Post{
-		ChannelId: r.ReplyChannelId,
-		Message:   r.Message,
-		UserId:    r.UserId,
-	}
-	var err error
-	checkMsg := strings.Split(r.Message, " ")
-	if r.Type == "command" {
-		if checkMsg[0] != "/echo" && !strings.HasPrefix(checkMsg[0], "/") {
-			r.Message = "/echo " + r.Message
-		}
-	}
-
-	dmchannel, _, dmErr := h.Mm.Client.CreateDirectChannel(h.ctx, h.Mm.BotUser.Id, r.UserId)
-	if dmErr != nil {
-		log.Error(dmErr)
-	}
-	if r.Type != "shutdown" {
-		if dmchannel != nil && r.ReplyChannelId == dmchannel.Id {
-			r.Type = "dm"
-		}
-	}
-
-	if r.Type == "dm" {
-		if strings.HasPrefix(checkMsg[0], "/") {
-			commandParts := strings.Split(r.Message, "\"")
-			if len(commandParts) > 1 && commandParts[1] != "" {
-				post.Message = commandParts[1]
-			}
-		}
-
-	}
-
-	if r.Message != "" {
-		err = h.sendWithRetry(r, post, dmchannel)
-	}
-
+	err := h.sendWithRetry(ctx, r)
 	stdlog.Printf("[msg] type=%s channel=%s user=%s len=%d dur=%s err=%v", r.Type, r.ReplyChannelId, r.UserId, len(r.Message), time.Since(start), err)
 }
 
-func (h *MessageHandler) sendWithRetry(r *Response, post *model.Post, dmchannel *model.Channel) error {
+func (h *MessageHandler) sendWithRetry(ctx context.Context, r *Response) error {
 	const maxAttempts = 3
 	backoff := 200 * time.Millisecond
 	var err error
+	if h.Adapter == nil {
+		return fmt.Errorf("cannot send response: adapter is not configured")
+	}
+	r.AdapterID = h.Adapter.ID()
 
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		switch r.Type {
-		case "post":
-			err = h.Mm.SendMsgToChannel(r.Message, r.ReplyChannelId, post)
-		case "command":
-			err = h.Mm.SendCmdToChannel(r.Message, r.ReplyChannelId, post)
-		case "dm":
-			if dmchannel == nil {
-				err = fmt.Errorf("unable to open DM channel for user %s", r.UserId)
-				log.Error(err)
-				return err
-			}
-
-			post.ChannelId = dmchannel.Id
-			if len(post.Message) > 0 && post.Message[0] == '/' {
-				_, _, err = h.Mm.Client.ExecuteCommandWithTeam(h.ctx, post.ChannelId, h.Mm.BotTeam.Id, post.Message)
-			} else {
-				_, _, err = h.Mm.Client.CreatePost(h.ctx, post)
-			}
-		case "shutdown":
-			c, _, errShutdown := h.Mm.Client.CreateDirectChannel(h.ctx, r.UserId, h.Mm.BotUser.Id)
-			if errShutdown != nil {
-				log.Error(errShutdown)
-			}
-			replyPost := &model.Post{}
-			replyPost.ChannelId = c.Id
-			replyPost.Message = r.Message
-
-			if _, _, errShutdown = h.Mm.Client.CreatePost(h.ctx, replyPost); errShutdown != nil {
-				log.Error(errShutdown)
-			}
-
-			if errShutdown = h.Mm.SendMsgToChannel("Awe, Crap!", r.ReplyChannelId, post); errShutdown != nil {
-				log.Error(errShutdown)
-			}
-
-			cache := map[string]interface{}{
-				"user":    post.UserId,
-				"channel": r.ReplyChannelId,
-			}
-			cj, _ := json.Marshal(cache)
-
-			h.Cache.Put("sys_restarted_by_user", cj)
-
-			r.Quit <- true
-			return errShutdown
-		default:
-			err = fmt.Errorf("unknown message type %s", r.Type)
-		}
-
+	attempts := maxAttempts
+	if r.Type == "shutdown" {
+		// The adapter can perform part of a shutdown reply before returning an
+		// error. Retrying could then deliver duplicate notifications.
+		attempts = 1
+	}
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err = h.Adapter.Send(ctx, *r)
 		if err == nil {
+			if r.Type == "shutdown" {
+				marker, _ := json.Marshal(map[string]string{
+					"user":    r.UserId,
+					"channel": r.ReplyChannelId,
+				})
+				h.Cache.Put("sys_restarted_by_user", marker)
+				if r.Shutdown != nil {
+					r.Shutdown()
+				}
+			}
 			return nil
 		}
-
-		if attempt < maxAttempts {
-			time.Sleep(backoff)
+		if attempt < attempts {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
 			backoff *= 2
 		}
 	}
