@@ -3,6 +3,7 @@ module github.com/pyrousnet/pyrous-gobot
 go 1.27.1
 
 require (
+	github.com/bwmarrin/discordgo v0.29.0
 	github.com/go-redis/redis/v8 v8.11.5
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3

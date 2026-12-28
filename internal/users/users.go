@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/platform"
@@ -41,14 +40,19 @@ func HandleMessage(message platform.Message, c cache.Cache) error {
 		return nil
 	}
 	key := KeyPrefix + username
-	persisted, ok, _ := GetUser(username, c)
-
-	if ok {
-		persisted.Message = message.Text
-
-		ub, _ := json.Marshal(persisted)
-		c.Put(key, ub)
+	persisted, ok, err := GetUser(username, c)
+	if err != nil {
+		return err
 	}
+	if !ok {
+		persisted = User{Id: message.User.ID, Name: username}
+	}
+	persisted.Message = message.Text
+	encoded, err := json.Marshal(persisted)
+	if err != nil {
+		return fmt.Errorf("encode user %q: %w", username, err)
+	}
+	c.Put(key, encoded)
 
 	return nil
 }
@@ -99,14 +103,28 @@ func GetUsers(c cache.Cache) ([]User, bool, error) {
 
 func getUserFromUnknownType(u interface{}, err error) (User, error) {
 	var user User
-
-	if reflect.TypeOf(u).String() != "[]uint8" {
-		err := json.Unmarshal([]byte(u.(string)), &user)
-		return user, err
+	if err != nil {
+		return User{}, err
 	}
-
-	err = json.Unmarshal(u.([]byte), &user)
-
+	switch value := u.(type) {
+	case User:
+		return value, nil
+	case *User:
+		if value == nil {
+			return User{}, fmt.Errorf("user cache entry is nil")
+		}
+		return *value, nil
+	case []byte:
+		err = json.Unmarshal(value, &user)
+	case string:
+		err = json.Unmarshal([]byte(value), &user)
+	default:
+		encoded, marshalErr := json.Marshal(value)
+		if marshalErr != nil {
+			return User{}, fmt.Errorf("encode cached user of type %T: %w", value, marshalErr)
+		}
+		err = json.Unmarshal(encoded, &user)
+	}
 	return user, err
 }
 

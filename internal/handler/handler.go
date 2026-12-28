@@ -85,6 +85,9 @@ func (h *Handler) HandleMessage(ctx context.Context, message platform.Message) e
 	if message.IsBot {
 		return nil
 	}
+	if err := users.HandleMessage(message, h.Cache); err != nil {
+		return err
+	}
 	if message.Channel.ID == h.Adapter.DebugChannel().ID {
 		return h.HandleMsgFromDebuggingChannel(ctx, message)
 	}
@@ -112,7 +115,7 @@ func (h *Handler) HandleMsgFromChannel(ctx context.Context, triggerType string, 
 	case "game":
 		return h.HandleGame(ctx, message)
 	default:
-		return users.HandleMessage(message, h.Cache)
+		return nil
 	}
 }
 
