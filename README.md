@@ -6,7 +6,7 @@ The command and game handlers use shared message, channel, user, and response ty
 
 An adapter implements the `platform.Adapter` contract for connection lifecycle, inbound message delivery, reply sending, and platform services. The adapter registry can run multiple adapters in one process; each adapter gets a handler and a scoped cache so users and game state remain separate. Register additional adapters in the composition root in `main.go`.
 
-The current composition registers Mattermost. Adding another platform still requires its adapter implementation and configuration; this structure lets that work stay within the adapter package and registration instead of spreading platform API types through commands and games.
+The bot connects to Mattermost as before. Set `DISCORD_BOT_TOKEN` to also connect a Discord bot in the same process. See the [Discord setup guide](docs/discord-setup.md) for creating the bot user, enabling the required intent, inviting it with limited permissions, and configuring the service.
 
 ## Overview
 

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pyrousnet/pyrous-gobot/internal/adapters/discord"
 	"github.com/pyrousnet/pyrous-gobot/internal/adapters/mattermost"
 	"github.com/pyrousnet/pyrous-gobot/internal/cache"
 	"github.com/pyrousnet/pyrous-gobot/internal/handler"
@@ -34,9 +35,16 @@ func main() {
 		log.Fatalln(err.Error())
 	}
 
-	// Add platform adapters here. Each adapter gets its own handler and scoped
-	// cache while sharing the bot's configured backing store.
+	// Each adapter gets its own handler and scoped cache while sharing the bot's
+	// configured backing store.
 	adapters := []platform.Adapter{mattermost.New(mmClient)}
+	if token := os.Getenv("DISCORD_BOT_TOKEN"); token != "" {
+		discordAdapter, adapterErr := discord.New(token, cfg.Bot.SETTINGS_URL, os.Getenv("DISCORD_DEBUG_CHANNEL_ID"))
+		if adapterErr != nil {
+			log.Fatalf("configure Discord adapter: %v", adapterErr)
+		}
+		adapters = append(adapters, discordAdapter)
+	}
 	registry, err := platform.NewRegistry(adapters...)
 	if err != nil {
 		log.Fatalln(err.Error())
